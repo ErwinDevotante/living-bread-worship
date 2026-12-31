@@ -4,6 +4,11 @@ export const remove = v => ({ __op: 'remove', v });
 export const drop = () => ({ __op: 'drop' });
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 
+// Whether the server can really be reached. Being on Wi-Fi isn't enough.
+const heard = new Set(); let reachable = navigator.onLine;
+export const net = { get: () => reachable, set(v) { if (v === reachable) return; reachable = v; heard.forEach(f => f(v)); }, on(f) { heard.add(f); return () => heard.delete(f); } };
+addEventListener('online', () => net.set(true)); addEventListener('offline', () => net.set(false));
+
 let impl;
 export const db = {
   get: p => impl.get(p), set: (p, d) => impl.set(p, d), update: (p, d) => impl.update(p, d), del: p => impl.del(p),
@@ -12,7 +17,7 @@ export const db = {
 };
 export const auth = {
   onChange: cb => impl.onAuth(cb), google: () => impl.google(), signIn: (e, p) => impl.signIn(e, p), signUp: (e, p, n) => impl.signUp(e, p, n),
-  reset: e => impl.reset(e), signOut: () => impl.signOut(), rename: n => impl.rename(n), token: () => impl.token(),
+  reset: e => impl.reset(e), verify: () => impl.verify(), signOut: () => impl.signOut(), rename: n => impl.rename(n), token: () => impl.token(),
 };
 export let isLocal = true;
 

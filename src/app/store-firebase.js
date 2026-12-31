@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import * as A from 'firebase/auth';
 import * as F from 'firebase/firestore';
+import { net } from './store.js';
 
 export async function create(config) {
   const app = initializeApp(config);
@@ -12,10 +13,13 @@ export async function create(config) {
   let renamed = () => {};
   const user = u => u && { uid: u.uid, name: u.displayName || u.email?.split('@')[0] || 'Someone', email: u.email, verified: u.emailVerified };
   const fail = (cb, err) => e => { console.error(e); err ? err(e) : cb(null); };
+  const NOMATCH = 'That email and password don\'t match. If you joined with Google, use the Google button.';
   const friendly = async p => {
     try { return await p; } catch (e) {
       throw new Error({
-        'auth/invalid-credential': 'That email and password don\'t match.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.',
+        'auth/invalid-credential': NOMATCH, 'auth/wrong-password': NOMATCH, 'auth/user-not-found': NOMATCH, 'auth/email-already-in-use': 'That email already has an account. Sign in instead, with Google if that\'s how you joined.',
+        'auth/invalid-email': 'That email address doesn\'t look right.', 'auth/network-request-failed': 'Couldn\'t reach the sign-in service. Check your connection and try again.', 'auth/too-many-requests': 'Too many tries. Wait a few minutes, then try again.',
+        'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, or use your email.', 'auth/cancelled-popup-request': 'The Google window was closed before you finished.', 'auth/user-disabled': 'This account has been turned off.',
         'auth/weak-password': 'Use at least 6 characters for the password.', 'auth/popup-closed-by-user': 'The Google window was closed before you finished.',
         'auth/unauthorized-domain': 'Add this site\'s address under Authentication, Settings, Authorized domains in Firebase.',
         'auth/operation-not-allowed': 'Turn on this sign-in method in the Firebase console first.',
@@ -23,25 +27,32 @@ export async function create(config) {
     }
   };
   // Offline writes are stored right away and sent later, so don't make the interface wait for the network.
-  const write = p => (navigator.onLine ? p : (p.catch(console.error), Promise.resolve()));
+  // On weak Wi-Fi the answer can take minutes, so after a moment the app carries on. If the server refuses later, it says so.
+  const write = p => { let waiting = true; p.catch(e => { console.error(e); if (!waiting) dispatchEvent(new CustomEvent('livingbread:refused', { detail: e })); }); return Promise.race([p, new Promise(ok => setTimeout(ok, navigator.onLine && net.get() ? 2500 : 60))]).finally(() => { waiting = false; }); };
+  const reach = (s, empty) => { if (!s.metadata.fromCache) net.set(true); else if (empty && net.get()) { net.set(false); probe(); } };
+  // Waits quietly for the first answer that comes from the server itself, then clears the offline notice.
+  let probing = null;
+  const probe = () => { probing?.(); const u = au.currentUser, seen = s => { if (!s.metadata.fromCache) { probing?.(); probing = null; net.set(true); } }, quiet = () => { probing = null; }; probing = F.onSnapshot(u ? ref(`users/${u.uid}/device/check`) : F.query(F.collection(fs, 'songs'), F.where('public', '==', true), F.limit(1)), { includeMetadataChanges: true }, seen, quiet); };
   return {
     get: async p => out(await F.getDoc(ref(p))),
     set: (p, d) => write(F.setDoc(ref(p), d)),
     update: (p, d) => write(F.updateDoc(ref(p), ops(d))),
     del: p => write(F.deleteDoc(ref(p))),
-    watch: (p, cb, err) => F.onSnapshot(ref(p), s => cb(out(s)), fail(cb, err)),
+    watch: (p, cb, err) => F.onSnapshot(ref(p), s => { reach(s, !s.exists()); cb(out(s)); }, fail(cb, err)),
     watchList: (c, q, cb, err) => F.onSnapshot(F.query(F.collection(fs, c),
       ...(q.where || []).map(w => F.where(...w)), ...(q.order ? [F.orderBy(...q.order)] : []), ...(q.limit ? [F.limit(q.limit)] : [])),
-    s => cb(s.docs.map(out)), fail(() => cb([]), err)),
+    s => { reach(s, s.empty); cb(s.docs.map(out)); }, fail(() => cb([]), err)),
     onAuth: cb => { renamed = () => cb(user(au.currentUser)); A.onAuthStateChanged(au, u => cb(user(u))); },
     google: () => friendly(A.signInWithPopup(au, new A.GoogleAuthProvider())),
     signIn: (e, p) => friendly(A.signInWithEmailAndPassword(au, e, p)),
     signUp: (e, p, n) => friendly((async () => {
       const { user: u } = await A.createUserWithEmailAndPassword(au, e, p);
-      if (n) await A.updateProfile(u, { displayName: n });
-      await A.sendEmailVerification(u);
+      // The account exists from here on, so a problem with the name or the email must not look like a failed sign-up.
+      if (n) await A.updateProfile(u, { displayName: n }).catch(console.warn);
       renamed();
+      return A.sendEmailVerification(u).then(() => true, e => { console.warn(e); return false; });
     })()),
+    verify: () => friendly(A.sendEmailVerification(au.currentUser)),
     reset: e => friendly(A.sendPasswordResetEmail(au, e)),
     rename: async n => { await A.updateProfile(au.currentUser, { displayName: n }); renamed(); },
     signOut: () => A.signOut(au),

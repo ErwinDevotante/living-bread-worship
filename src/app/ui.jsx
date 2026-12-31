@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useCallback } from 'preact/hooks';
-import { auth, db } from './store.js';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
+import { auth, db, net } from './store.js';
 
 /* ---------- routing ---------- */
 const routes = new Set();
@@ -15,10 +15,12 @@ export function store(initial) {
 }
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
-const DEFAULTS = { theme: 'auto', font: 19, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, bar: true };
+const DEFAULTS = { theme: 'auto', font: 19, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.5, showBack: 'night', showSize: 1 };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() { const t = prefs.get().theme; document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; }
+
+export function useNet() { const [v, set] = useState(net.get()); useEffect(() => { set(net.get()); return net.on(set); }, []); return v; }
 
 /* ---------- data hooks: undefined = loading, null = missing ---------- */
 export function useDoc(path) {
@@ -50,7 +52,7 @@ const P = {
   play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7',
   plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5', loop: 'M4 12V9a3 3 0 013-3h12l-3-3M20 12v3a3 3 0 01-3 3H5l3 3',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z', save: 'M6 4h12v17l-6-4-6 4z', download: 'M12 4v11M7 11l5 5 5-5M5 20h14', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
-  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', minus: 'M5 12h14', file: 'M6 3h8l5 5v13H6zM14 3v5h5', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.800zM19 16v5M16.5 18.500h5', tune: 'M8 3v7a4 4 0 008 0V3M12 14v7M4 7h2M18 7h2', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4', copy: 'M8 8h12v12H8zM16 8V4H4v12h4', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', gear: 'M10.1 5.3L10.3 2.1L13.7 2.1L13.9 5.3L15.5 5.9L17.8 3.8L20.2 6.2L18.1 8.5L18.7 10.1L21.9 10.3L21.9 13.7L18.7 13.9L18.1 15.5L20.2 17.8L17.8 20.2L15.5 18.1L13.9 18.7L13.7 21.9L10.3 21.9L10.1 18.7L8.5 18.1L6.2 20.2L3.8 17.8L5.9 15.5L5.3 13.9L2.1 13.7L2.1 10.3L5.3 10.1L5.9 8.5L3.8 6.2L6.2 3.8L8.5 5.9zM12 9a3 3 0 110 6 3 3 0 010-6z', mixer: 'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M4 12h4M10 16h4M16 8h4', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
+  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', saved: 'M7 19a5 5 0 01-.5-10A6 6 0 0118 8.500a4.5 4.5 0 01-.5 10.500zM9 13.500l2.3 2.3 4-4.3', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', tv: 'M3 5h18v12H3zM8 21h8M12 17v4', pad: 'M3 9c3-4 6 4 9 0s6 4 9 0M3 15c3-4 6 4 9 0s6 4 9 0', chart: 'M4 20h16M6 20v-7M11 20V6M16 20V10', order: 'M4 6h10M4 12h10M4 18h6M18 5v13M15 15l3 3 3-3', book: 'M12 6c-2-2-5-2-8-1.500v14c3-.5 6-.5 8 1.5 2-2 5-2 8-1.500v-14C17 4 14 4 12 6zM12 6v14', check: 'M5 12.500l4.5 4.500L19 7.5', bolt: 'M13 3L5 14h6l-1 7 8-11h-6z', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 110 6 3 3 0 010-6z', minus: 'M5 12h14', file: 'M6 3h8l5 5v13H6zM14 3v5h5', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.800zM19 16v5M16.5 18.500h5', tune: 'M8 3v7a4 4 0 008 0V3M12 14v7M4 7h2M18 7h2', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4', copy: 'M8 8h12v12H8zM16 8V4H4v12h4', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', gear: 'M10.1 5.3L10.3 2.1L13.7 2.1L13.9 5.3L15.5 5.9L17.8 3.8L20.2 6.2L18.1 8.5L18.7 10.1L21.9 10.3L21.9 13.7L18.7 13.9L18.1 15.5L20.2 17.8L17.8 20.2L15.5 18.1L13.9 18.7L13.7 21.9L10.3 21.9L10.1 18.7L8.5 18.1L6.2 20.2L3.8 17.8L5.9 15.5L5.3 13.9L2.1 13.7L2.1 10.3L5.3 10.1L5.9 8.5L3.8 6.2L6.2 3.8L8.5 5.9zM12 9a3 3 0 110 6 3 3 0 010-6z', mixer: 'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M4 12h4M10 16h4M16 8h4', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
 };
 export const Icon = ({ n, fill }) => <svg viewBox="0 0 24 24" width="20" height="20" fill={fill || (['play', 'pause'].includes(n) ? 'currentColor' : 'none')} stroke="currentColor" stroke-width={['more', 'drag'].includes(n) ? 3.4 : 2} stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d={P[n]} /></svg>;
 export const IconBtn = ({ n, label, fill, class: c = '', ...p }) => <button type="button" class={'icon ' + c} aria-label={label} title={label} {...p}><Icon n={n} fill={fill} /></button>;
@@ -64,11 +66,17 @@ export function Menu({ label = 'More', items, icon = 'more' }) {
     addEventListener('pointerdown', out); addEventListener('keydown', key);
     return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', key); };
   }, [on]);
-  return <div class="menu" ref={r}><IconBtn n={icon} label={label} aria-expanded={on} onClick={() => set(!on)} />{on && <div class="pop">{items.filter(Boolean).map(([n, name, fn, bad, off]) => <button key={name} disabled={off} class={bad ? 'bad' : ''} onClick={() => { set(false); fn(); }}><Icon n={n} />{name}</button>)}</div>}</div>;
+  // Keeps the list on the screen: it opens to whichever side has room, and upwards near the bottom.
+  useLayoutEffect(() => { const p = on && r.current.querySelector('.pop'); if (!p) return; const b = p.getBoundingClientRect(), m = r.current.getBoundingClientRect(), nav = innerWidth < 761 && !document.body.classList.contains('focus') ? 78 : 8; if (b.left < 8) { p.style.right = 'auto'; p.style.left = `${8 - m.left}px`; const w = p.getBoundingClientRect().width; p.style.left = `${Math.max(8 - m.left, Math.min(0, innerWidth - 8 - w - m.left))}px`; p.style.width = `${w}px`; } const below = innerHeight - nav - m.bottom - 12, above = m.top - 12; if (b.height > below) { if (above > below) { p.style.top = 'auto'; p.style.bottom = 'calc(100% + 4px)'; } p.style.maxHeight = `${Math.max(above, below)}px`; p.style.overflowY = 'auto'; } }, [on]);
+  return <div class="menu" ref={r}><IconBtn n={icon} label={label} aria-expanded={on} onClick={() => set(!on)} />{on && <div class="pop">{items.filter(Boolean).sort((x, y) => !!x[3] - !!y[3]).map(([n, name, fn, bad, off]) => <button key={name} disabled={off} class={bad ? 'bad' : ''} onClick={() => { set(false); fn(); }}><Icon n={n} />{name}</button>)}</div>}</div>;
 }
 const toasts = store([]);
+// Technical messages from the database, in plain words.
+const PLAIN = [[/permission|insufficient/i, 'You don\'t have permission to change this. Ask the owner to let you edit.'], [/client is offline|unavailable|Failed to fetch|NetworkError|Load failed/i, 'Couldn\'t reach the server. Check your connection and try again.'], [/resource.exhausted|quota exceeded/i, 'Today\'s free limit has been reached. It starts again tomorrow.'], [/exceeds the maximum allowed size/i, 'This setlist is too big to save. Split it into two.']];
+const plain = t => PLAIN.find(([re]) => re.test(t))?.[1] || t;
+addEventListener('livingbread:refused', e => toast(e.detail, true));
 export function toast(text, bad, undo, label = 'Undo') {
-  const t = { id: Math.random(), text: text?.message || String(text), bad: bad === true || text instanceof Error, undo, label };
+  const t = { id: Math.random(), text: plain(text?.message || String(text)), bad: bad === true || text instanceof Error, undo, label };
   toasts.set(l => [...l.filter(x => x.text !== t.text), t].slice(-3)); setTimeout(() => toasts.set(l => l.filter(x => x !== t)), t.bad || undo ? 8000 : 3500);
 }
 export const attempt = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e, true); } };
@@ -109,7 +117,16 @@ export const Field = ({ label, hint, children }) => <label class="field"><span>{
 export const Tabs = ({ value, onChange, items, label }) => <div class="tabs" role="tablist" aria-label={label}>{items.filter(Boolean).map(([id, name, off]) => <button type="button" role="tab" key={id} aria-selected={value === id} disabled={off} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Choice = ({ value, onChange, items, label }) => <div class="choice" role="group" aria-label={label}>{items.map(([id, name]) => <button type="button" key={id} aria-pressed={value === id} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Empty = ({ title, children }) => <div class="empty"><h3>{title}</h3>{children}</div>;
-export const Art = ({ src, title }) => src ? <img class="art" src={src} alt="" loading="lazy" /> : <span class="art" aria-hidden="true">{(title || '?')[0]}</span>;
+// Songs without a picture get their own little cover, drawn from the title so it's always the same.
+const INKS = [['#d5e8f2', '#8fc1dc', '#ffe59a'], ['#ffe9ad', '#f5c98f', '#fff'], ['#f9d5d6', '#eda7ae', '#ffe59a'], ['#d6e9d3', '#9ecb9f', '#fff'], ['#e2daf1', '#b9a6df', '#ffe59a'], ['#f5dcc2', '#dba878', '#fff']];
+const seedOf = s => [...(s || '?')].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7);
+function Cover({ title }) {
+  const n = seedOf(title), [bg, a, b] = INKS[n % 6], k = (n >>> 3) % 5, x = 12 + (n >>> 6) % 24, y = 10 + (n >>> 9) % 12;
+  return <svg class="art" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" fill={bg} />
+    {k === 0 ? <><circle cx={x} cy={y + 6} r="9" fill={b} /><path d={`M0 34q12-${8 + y / 2} 24 0t24 0v14H0z`} fill={a} /></> : k === 1 ? [0, 1, 2, 3].map(i => <circle key={i} cx={x} cy="48" r={40 - i * 9} fill={i % 2 ? b : a} opacity=".75" />) : k === 2 ? [0, 1, 2, 3, 4].map(i => <rect key={i} x={5 + i * 8} y={14 + ((n >>> (i * 3)) % 16)} width="5" height="40" rx="2.5" fill={i % 2 ? b : a} />) : k === 3 ? <><path d={`M-4 40L${x} 12 54 44v8H-4z`} fill={a} /><circle cx="37" cy="12" r="5" fill={b} /></> : <><path d="M0 48A34 34 0 0134 14h14v34z" fill={a} /><path d="M14 48a24 24 0 0124-24h10v24z" fill={b} /></>}</svg>;
+}
+export const Art = ({ src, title }) => src ? <img class="art" src={src} alt="" loading="lazy" /> : <Cover title={title} />;
+export const Face = ({ name }) => <span class="art face" aria-hidden="true" style={{ background: INKS[seedOf(name) % 6][0] }}>{(name || '?')[0].toUpperCase()}</span>;
 export function useAction(handlers) {
   const h = useRef(handlers); h.current = handlers;
   useEffect(() => { const f = e => h.current[e.detail]?.(); addEventListener('livingbread:action', f); return () => removeEventListener('livingbread:action', f); }, []);
@@ -121,6 +138,6 @@ export const needUser = () => { if (user.get()) return true; panel.set('signin')
 export const words = s => s.trim().split(/\s+/).filter(Boolean).length;
 export async function share(title, text) { try { if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ title, text }); await navigator.clipboard.writeText(text); toast('Copied. Paste it into Messenger or anywhere else.'); } catch (e) { if (e.name !== 'AbortError') toast('Copying was blocked by the browser.', true); } }
 // Small on-device file store, for songs on their way to being split and for camera takes.
-const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 1); r.onupgradeneeded = () => { r.result.createObjectStore('takes', { keyPath: 'id' }); r.result.createObjectStore('jobs', { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 2); r.onupgradeneeded = () => { for (const n of ['takes', 'jobs', 'sets']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 export async function files(kind, f, write) { const d = await idb(); try { return await new Promise((ok, no) => { const t = d.transaction(kind, write ? 'readwrite' : 'readonly'), q = f(t.objectStore(kind)); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error || new Error('This device is out of storage space.')); }); } finally { d.close(); } }
 export const recent = { get: () => JSON.parse(localStorage.getItem('livingbread:recent') || '[]'), add(s) { localStorage.setItem('livingbread:recent', JSON.stringify([{ id: s.id, title: s.title, artist: s.artist || '', artwork: s.artwork || '', key: s.key || '' }, ...recent.get().filter(x => x.id !== s.id)].slice(0, 6))); }, drop(id) { localStorage.setItem('livingbread:recent', JSON.stringify(recent.get().filter(x => x.id !== id))); } };

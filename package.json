@@ -20,6 +20,7 @@
     "onnxruntime-web": "^1.31.1",
     "pdfjs-dist": "^6.5.438",
     "preact": "^10.27.0",
+    "qrcode-generator": "^2.0.4",
     "signalsmith-stretch": "^1.0.0",
     "wasm-media-encoders": "^0.7.0"
   },

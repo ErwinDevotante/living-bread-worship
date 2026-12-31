@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { audio, engine } from './audio/engine.js';
+import { audio, engine, micOpen } from './audio/engine.js';
 import { IconBtn, attempt, files } from './ui.jsx';
 
 const run = (mode, f) => files('takes', f, mode === 'readwrite');
@@ -8,11 +8,12 @@ export function Camera({ title, beforeStart, start, stop }) {
   const v = useRef(), rec = useRef(), stream = useRef(), nodes = useRef([]);
   const [on, setOn] = useState(false), [recording, setRecording] = useState(false), [takes, setTakes] = useState([]);
   const refresh = () => run('readonly', s => s.getAll()).then(l => setTakes(l.filter(t => t.title === title).reverse()));
-  const off = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; nodes.current.forEach(n => n.disconnect()); nodes.current = []; };
+  const off = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; nodes.current.forEach(n => n.disconnect()); nodes.current = []; micOpen(false); };
   useEffect(() => { refresh().catch(() => {}); return () => { if (rec.current?.state === 'recording') rec.current.stop(); off(); }; }, []);
   const open = attempt(async () => {
+    micOpen(true);
     try { stream.current = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 } }, audio: { echoCancellation: false, noiseSuppression: false } }); }
-    catch { throw new Error('Allow the camera and microphone to record.'); }
+    catch { micOpen(false); throw new Error('Allow the camera and microphone to record.'); }
     v.current.srcObject = stream.current; setOn(true);
   });
   const begin = attempt(async () => {

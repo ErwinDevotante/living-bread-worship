@@ -66,6 +66,14 @@ Press **Add**, then search Google, paste a chart, open a PDF or type it. Text co
 
 From a setlist, **New song** saves the song to your library and to that setlist. On Android, once the app is installed, you can also share text to it from the browser.
 
+## Using it without internet
+
+The app itself is kept on the device after the first visit. For a setlist, press **Save offline** and choose words and chords, or the backing tracks too. Saved setlists follow changes by themselves when there's a connection. Changes made while offline are sent later. Splitting, web search and leading the band live need a connection.
+
+## Words on a screen
+
+In a setlist's menu, **Show the words on a screen** opens a full-screen page for a projector or TV. It follows whoever is leading, or use the arrow keys. B blanks the screen. The green background is for livestream software that removes green. Showing copyrighted words to a congregation usually needs a licence, such as CCLI.
+
 ## Writing charts
 
 Chords above words and ChordPro both work. Put section names in brackets, like `[Chorus]`. Lines starting with `@drums:`, `@bass:`, `@guitar:`, `@piano:` or `@others:` only show for that part.
@@ -83,4 +91,4 @@ npm run test:rules   # Firestore rules, needs Java
 
 ## Third-party work
 
-HTDemucs by Meta, ONNX Runtime Web, Signalsmith Stretch, LAME (through wasm-media-encoders), Preact, PDF.js, Firebase JS SDK, jose, Transformers.js, Whisper by OpenAI, Red Hat Display and Red Hat Text. Each keeps its own licence. Meta publishes Demucs under MIT, and most exports of the model repeat that. The npm package used for the four-part model says the weights are for personal and research use. The BS-RoFormer SW weights are shared publicly without a stated licence. Check both before using the app commercially.
+HTDemucs by Meta, ONNX Runtime Web, Signalsmith Stretch, LAME (through wasm-media-encoders), Preact, PDF.js, Firebase JS SDK, jose, Transformers.js, Whisper by OpenAI, qrcode-generator, Red Hat Display and Red Hat Text. Each keeps its own licence. Meta publishes Demucs under MIT, and most exports of the model repeat that. The npm package used for the four-part model says the weights are for personal and research use. The BS-RoFormer SW weights are shared publicly without a stated licence. Check both before using the app commercially.

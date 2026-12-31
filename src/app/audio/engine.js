@@ -9,9 +9,13 @@ export const audioUrl = key => '/api/audio/' + key;
 let ctx;
 export function audio() {
   ctx ??= new AudioContext({ latencyHint: 'interactive' });
+  // Without this, an iPhone with the silent switch on plays nothing.
+  if (navigator.audioSession && !audio.mic) try { navigator.audioSession.type = 'playback'; } catch { /* older iOS */ }
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
   return ctx;
 }
+// The microphone needs a different setting on iPhones, for as long as it's open.
+export function micOpen(on) { audio.mic = on; if (navigator.audioSession) try { navigator.audioSession.type = on ? 'play-and-record' : 'playback'; } catch { /* older iOS */ } }
 async function bytes(key) {
   const url = audioUrl(key);
   const hit = 'caches' in self && await caches.match(url).catch(() => null);
@@ -22,9 +26,12 @@ async function bytes(key) {
 }
 
 // Accepts a stored key, a demo part or a file, and gives back decoded sound.
-export async function stemAudio(k) {
-  if (k instanceof Blob) return audio().decodeAudioData(await k.arrayBuffer());
-  return k.startsWith('demo:') ? demoStem(k.slice(5), audio().sampleRate) : audio().decodeAudioData(await bytes(k));
+// light: decoded at 32 kHz, which keeps everything an MP3 of this size holds and takes a third less memory.
+export async function stemAudio(k, light) {
+  if (!(k instanceof Blob) && k.startsWith('demo:')) return demoStem(k.slice(5), audio().sampleRate);
+  const b = k instanceof Blob ? await k.arrayBuffer() : await bytes(k);
+  if (light) try { return await new OfflineAudioContext(1, 1, 32000).decodeAudioData(b.slice(0)); } catch { /* use the normal way */ }
+  return audio().decodeAudioData(b);
 }
 // Phones pause sound for calls and when the screen locks. Start again when the app comes back.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); });
@@ -54,7 +61,7 @@ class Engine extends EventTarget {
     for (const [i, name] of names.entries()) {
       onProgress(i / names.length);
       const key = track.stems[name];
-      let buf = await stemAudio(key).catch(e => { throw e.name === 'EncodingError' ? new Error(`The ${name} part is damaged. Replace the backing track.`) : e; });
+      let buf = await stemAudio(key, mono).catch(e => { throw e.name === 'EncodingError' ? new Error(`The ${name} part is damaged. Replace the backing track.`) : e; });
       if (token !== this.#token) return false;
       if (mono && buf.numberOfChannels > 1) {
         const m = c.createBuffer(1, buf.length, buf.sampleRate), d = m.getChannelData(0), l = buf.getChannelData(0), r = buf.getChannelData(1);
@@ -88,6 +95,7 @@ class Engine extends EventTarget {
     const c = audio();
     const { default: Stretch } = await import('/stretch.mjs');
     for (const s of this.stems) {
+      if (s.buf.sampleRate !== c.sampleRate) { const o = new OfflineAudioContext(s.buf.numberOfChannels, Math.ceil(s.buf.duration * c.sampleRate), c.sampleRate), x = o.createBufferSource(); x.buffer = s.buf; x.connect(o.destination); x.start(); s.buf = await o.startRendering(); }
       s.node = await Stretch(c, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
       const ch = Array.from({ length: s.buf.numberOfChannels }, (_, i) => s.buf.getChannelData(i).slice());
       s.buf = null; // the worklet has its own copy now
@@ -201,8 +209,19 @@ function peaks(buf, n = 600) {
 export const offline = {
   async save(keys, onProgress = () => {}) {
     const c = await caches.open(AUDIO_CACHE);
-    for (const [i, k] of keys.entries()) { if (!/^(demo|device):/.test(k) && !(await c.match(audioUrl(k)))) await c.add(audioUrl(k)); onProgress((i + 1) / keys.length); }
+    let missing = 0, bytes = 0;
+    for (const [i, k] of keys.entries()) {
+      if (!k.startsWith('demo:')) {
+        let r = await c.match(audioUrl(k));
+        if (!r && k.startsWith('device:')) missing++;
+        else if (!r) { const f = await fetch(audioUrl(k)); if (!f.ok) throw new Error(f.status === 404 ? 'One of the backing tracks was removed. Add it again, then save.' : 'The download was interrupted. Try again.'); await c.put(audioUrl(k), f); r = await c.match(audioUrl(k)); }
+        if (r) bytes += (await r.blob()).size;
+      }
+      onProgress((i + 1) / keys.length);
+    }
+    return { missing, bytes };
   },
+  async has(keys) { const c = await caches.open(AUDIO_CACHE); for (const k of keys) if (!k.startsWith('demo:') && !(await c.match(audioUrl(k)))) return false; return true; },
   // Device-only tracks have no other copy, so clearing downloads leaves them alone.
   async clear() { const c = await caches.open(AUDIO_CACHE); for (const r of await c.keys()) if (!r.url.includes('/device:')) await c.delete(r); },
   async keep(key, blob) { await (await caches.open(AUDIO_CACHE)).put(audioUrl(key), new Response(blob)); },

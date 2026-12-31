@@ -3,10 +3,12 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, initStore, isLocal } from './store.js';
 import * as P from './pages.jsx';
 import { SplitPage } from './track.jsx';
-import { Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, usePath, user } from './ui.jsx';
+import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
+import { Finder, Show } from './extras.jsx';
+import { openPins, refreshPins } from './pins.js';
 
 const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['add', 'Add'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/band', 'Band', /^\/band/, 'users']];
 const notice = store(!sessionStorage.livingbreadHide), fresh = store(false);
@@ -21,16 +23,15 @@ class Guard extends Component {
   }
 }
 function Status() {
-  const [on, set] = useState(navigator.onLine), f = fresh.use();
-  useEffect(() => { const x = () => set(navigator.onLine); addEventListener('online', x); addEventListener('offline', x); return () => { removeEventListener('online', x); removeEventListener('offline', x); }; }, []);
-  if (!on) return <div class="notice warn" role="status"><p>You're offline. Downloaded songs still work, and changes are sent when you're back.</p></div>;
+  const on = useNet(), f = fresh.use();
+  if (!on) return <div class="notice warn" role="status"><p>You're offline. Saved setlists still work, and changes are sent when you're back.</p></div>;
   return f && <div class="notice" role="status"><p>A new version is ready.</p><button onClick={() => location.reload()}>Update now</button></div>;
 }
 function App() {
   const path = usePath(), u = user.use(), show = notice.use(), win = panel.use(), unread = P.useUnread(), setHere = P.here.use(), shut = () => panel.set(null);
   let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
   const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
-  useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : ''].join(' '); }, [focus, a]);
+  useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : '', a === 'show' ? 'showing' : ''].join(' '); }, [focus, a]);
   useEffect(() => { if (['signin', 'settings', 'midi'].includes(a)) { panel.set(a); go('/', true); } }, [a]);
   useEffect(() => { if (u) resumeAdd(); }, [!!u]);
   // Text shared to the app from a phone's browser arrives here.
@@ -44,17 +45,18 @@ function App() {
   else if (a === 'split' && b) page = <SplitPage id={b} />;
   else if (a === 'setlists') page = b ? <P.SetlistPage key={b} id={b} /> : <P.Setlists key={u?.uid} />;
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
+  else if (a === 'show' && b) page = <Show key={b} id={b} itemId={c} />;
   else if (a === 'band') page = <P.Band id={b} tab={c} />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Music<small>Jesus the Living Bread Church</small></span></Link>
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/band' && unread && <i class="dot" title="New messages" />}</Link>)}</nav>
-      {u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
+      {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the band.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
-    {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}
+    {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}
     <Confirm /><Toasts /></>;
 }
 
@@ -66,7 +68,7 @@ addEventListener('unhandledrejection', e => {
   if (/dynamically imported module|Importing a module script failed/i.test(m) && !sessionStorage.livingbreadReloaded) { sessionStorage.livingbreadReloaded = 1; location.reload(); return; }
   if (e.reason?.name === 'QuotaExceededError') toast('This device is out of storage space. Free some up in Preferences.', true);
 });
-addEventListener('keydown', e => { if (e.key === '/' && !e.target.closest?.('input,textarea,select,dialog')) { const f = document.getElementById('find') || document.querySelector('input[type=search]'); if (f) { e.preventDefault(); f.focus(); } } });
+addEventListener('keydown', e => { if (document.querySelector('dialog[open]')) return; if (((e.metaKey || e.ctrlKey) && e.key === 'k') || (e.key === '/' && !e.target.closest?.('input,textarea,select'))) { e.preventDefault(); if (user.get()) panel.set('find'); } });
 (async () => {
   let c; // remembered, so the app opens without a connection
   try { c = await api('/config'); localStorage.setItem('livingbread:config', JSON.stringify(c)); }
@@ -74,7 +76,9 @@ addEventListener('keydown', e => { if (e.key === '/' && !e.target.closest?.('inp
   config.set(c);
   await initStore(c.firebase);
   if (isLocal) await (await import('./seed.js')).seed();
-  auth.onChange(u => user.set(u));
+  await openPins();
+  auth.onChange(u => { user.set(u); if (u) setTimeout(refreshPins, 6000); });
+  addEventListener('online', () => setTimeout(refreshPins, 3000));
   if (prefs.get().midiOn) connectMidi();
   render(<App />, document.getElementById('app'));
   setTimeout(() => sessionStorage.removeItem('livingbreadReloaded'), 10000);

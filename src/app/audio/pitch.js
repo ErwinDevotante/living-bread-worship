@@ -10,7 +10,9 @@ export function pitchOf(x, rate, min = 28, max = 1000) {
   return rate / (at + (k ? (a - c) / (2 * k) : 0));
 }
 export async function hearNote(onNote, signal) {
-  const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }), c = new AudioContext(), an = c.createAnalyser(), step = Math.max(1, Math.round(c.sampleRate / 12000));
+  const { micOpen } = await import('./engine.js');
+  micOpen(true);
+  const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).catch(e => { micOpen(false); throw e; }), c = new AudioContext(), an = c.createAnalyser(), step = Math.max(1, Math.round(c.sampleRate / 12000));
   try {
     // Thinned out to about 12 kHz, which is plenty for tuning and light enough for phones.
     const lp = c.createBiquadFilter(); lp.frequency.value = 1500; an.fftSize = 16384; c.createMediaStreamSource(s).connect(lp).connect(an);
@@ -21,5 +23,5 @@ export async function hearNote(onNote, signal) {
       const f = pitchOf(x, c.sampleRate / step);
       if (f) { quiet = 0; last.push(f); if (last.length > 5) last.shift(); onNote([...last].sort((a, b) => a - b)[last.length >> 1]); } else if (++quiet > 8) { last.length = 0; onNote(null); }
     }
-  } finally { s.getTracks().forEach(t => t.stop()); c.close(); }
+  } finally { s.getTracks().forEach(t => t.stop()); c.close(); micOpen(false); }
 }

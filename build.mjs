@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { cp, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createWriteStream, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
@@ -93,5 +93,5 @@ for (const [how, file] of [['webgpu', 'ort-wasm-simd-threaded.asyncify'], ['wasm
 const shared = { bundle: true, splitting: true, format: 'esm', minify: true, target: 'es2022', outdir: 'dist', assetNames: 'fonts/[name]-[hash]', chunkNames: 'js/[name]-[hash]', loader: { '.woff2': 'file' }, logLevel: 'warning' };
 await build({ ...shared, entryPoints: { app: 'src/app/main.jsx', style: 'src/app/style.css' }, jsx: 'automatic', jsxImportSource: 'preact', external: ['/stretch.mjs'] });
 await build({ ...shared, entryPoints: { splitter: 'src/app/split/worker.js', detector: 'src/app/detect/worker.js' }, chunkNames: 'ort/[name]-[hash]' });
-await writeFile('dist/sw.js', (await readFile('public/sw.js', 'utf8')).replace('__BUILD__', Date.now().toString(36)));
+await writeFile('dist/sw.js', (await readFile('public/sw.js', 'utf8')).replace('__BUILD__', Date.now().toString(36)).replace('/*__FILES__*/', (await Promise.all(['js', 'fonts'].map(async d => (await readdir('dist/' + d)).filter(f => d === 'js' || /-latin-/.test(f)).map(f => `, '/${d}/${f}'`)))).flat().join('')));
 console.log('Built with splitting models: ' + ready.map(r => r.id).join(', '));
