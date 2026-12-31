@@ -1,0 +1,42 @@
+// Checks the security rules against the Firestore emulator (needs Java). Run: npm run test:rules
+import { initializeApp } from 'firebase/app';
+import * as F from 'firebase/firestore';
+let bad = 0;
+const as = uid => { const f = F.getFirestore(initializeApp({ projectId: 'demo-livingbread' }, uid || 'guest')); F.connectFirestoreEmulator(f, '127.0.0.1', 8080, uid ? { mockUserToken: { sub: uid } } : {}); return f; };
+const ann = as('ann'), bob = as('bob'), guest = as(null);
+const d = (f, p) => F.doc(f, p);
+const allow = async (n, p) => { try { await p(); console.log('ok   ', n); } catch (e) { bad++; console.log('FAIL ', n, e.code); } };
+const deny = async (n, p) => { try { await p(); bad++; console.log('FAIL ', n, '(was allowed)'); } catch (e) { e.code === 'permission-denied' ? console.log('ok   ', n) : (bad++, console.log('FAIL ', n, e.code)); } };
+const song = { ownerId: 'ann', title: 'x', public: false, ratings: {} };
+await allow('owner creates a song', () => F.setDoc(d(ann, 'songs/s'), song));
+await deny('others can\'t read a private song', () => F.getDoc(d(bob, 'songs/s')));
+await allow('owner publishes it', () => F.updateDoc(d(ann, 'songs/s'), { public: true }));
+await allow('guests read a public song', () => F.getDoc(d(guest, 'songs/s')));
+await allow('others rate it', () => F.updateDoc(d(bob, 'songs/s'), { 'ratings.bob': 5 }));
+await deny('nobody rates as someone else', () => F.updateDoc(d(bob, 'songs/s'), { 'ratings.cat': 1 }));
+await deny('others can\'t edit it', () => F.updateDoc(d(bob, 'songs/s'), { title: 'y' }));
+await deny('owners can\'t change ratings', () => F.updateDoc(d(ann, 'songs/s'), { 'ratings.ann': 5 }));
+await allow('owner saves a track', () => F.setDoc(d(ann, 'tracks/t'), { ownerId: 'ann' }));
+await deny('others can\'t read a track', () => F.getDoc(d(bob, 'tracks/t')));
+for (const k of ['setlists', 'teams']) {
+  const me = { name: 'Bob', role: 'member' }, join = () => F.updateDoc(d(bob, `${k}/a`), { memberIds: F.arrayUnion('bob'), 'members.bob': me });
+  await allow(`${k}: create`, () => F.setDoc(d(ann, `${k}/a`), { ownerId: 'ann', public: false, memberIds: ['ann'], members: { ann: { name: 'Ann', role: 'owner' } }, items: [] }));
+  await allow(`${k}: owner sets the invite code`, () => F.setDoc(d(ann, `${k}/a/private/invite`), { code: 'right' }));
+  await deny(`${k}: outsiders can't read the code`, () => F.getDoc(d(bob, `${k}/a/private/invite`)));
+  await deny(`${k}: outsiders can't add themselves`, join);
+  await deny(`${k}: wrong code`, () => F.setDoc(d(bob, `${k}/a/joins/bob`), { code: 'wrong' }));
+  await allow(`${k}: right code`, () => F.setDoc(d(bob, `${k}/a/joins/bob`), { code: 'right' }));
+  await deny(`${k}: can't join as editor`, () => F.updateDoc(d(bob, `${k}/a`), { memberIds: F.arrayUnion('bob'), 'members.bob': { ...me, role: 'editor' } }));
+  await allow(`${k}: joins`, join);
+  await allow(`${k}: member reads`, () => F.getDoc(d(bob, `${k}/a`)));
+}
+await deny('members can\'t lead', () => F.setDoc(d(bob, 'live/a'), { active: true }));
+await allow('owner makes Bob an editor', () => F.updateDoc(d(ann, 'setlists/a'), { 'members.bob.role': 'editor' }));
+await allow('editors can lead', () => F.setDoc(d(bob, 'live/a'), { active: true }));
+await allow('editors change songs', () => F.updateDoc(d(bob, 'setlists/a'), { items: [1] }));
+await deny('editors can\'t make it public', () => F.updateDoc(d(bob, 'setlists/a'), { public: true }));
+await allow('members send messages', () => F.setDoc(d(bob, 'teams/a/messages/m'), { uid: 'bob', text: 'hi' }));
+await deny('messages can\'t be forged', () => F.setDoc(d(bob, 'teams/a/messages/n'), { uid: 'ann', text: 'hi' }));
+await allow('members can leave', () => F.updateDoc(d(bob, 'setlists/a'), { memberIds: F.arrayRemove('bob'), 'members.bob': F.deleteField() }));
+await deny('and lose access', () => F.getDoc(d(bob, 'setlists/a')));
+console.log(bad ? `${bad} failed` : 'All rules behave as expected'); process.exit(bad ? 1 : 0);

@@ -1,0 +1,11 @@
+# The split page runs isolated from other sites, which lets it use every processor core.
+/split/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+/splitter.js
+  Cross-Origin-Embedder-Policy: require-corp
+/ort/*
+  Cross-Origin-Embedder-Policy: require-corp
+  Cache-Control: public, max-age=31536000
+/model/*
+  Cache-Control: public, max-age=31536000

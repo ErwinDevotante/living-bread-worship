@@ -1,0 +1,201 @@
+// Plays stems in sync. At normal speed and pitch it uses plain buffer playback, which is light and exact.
+// When speed or key changes it moves the stems into Signalsmith Stretch worklets.
+import { demoStem } from './demo.js';
+
+export const AUDIO_CACHE = 'livingbread-audio';
+export const STEM_ORDER = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other', 'instrumental'];
+export const audioUrl = key => '/api/audio/' + key;
+
+let ctx;
+export function audio() {
+  ctx ??= new AudioContext({ latencyHint: 'interactive' });
+  if (ctx.state !== 'running') ctx.resume();
+  return ctx;
+}
+async function bytes(key) {
+  const url = audioUrl(key);
+  const hit = 'caches' in self && await caches.match(url).catch(() => null);
+  if (!hit && key.startsWith('device:')) throw new Error('This track is stored on another device. Split it again here, or share it with the band from that device.');
+  const r = hit || await fetch(url);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Couldn\'t load the audio.');
+  return r.arrayBuffer();
+}
+
+class Engine extends EventTarget {
+  id = null; stems = []; duration = 0; playing = false; rate = 1; semitones = 0; loop = null;
+  #base = 0; #t0 = 0; #stretch = false; #timer; #token = 0; #moving = null; #resume = false;
+
+  get master() {
+    if (!this.out) {
+      const c = audio();
+      this.out = c.createGain();
+      this.outPan = c.createStereoPanner();
+      this.out.connect(this.outPan).connect(c.destination);
+    }
+    return this.out;
+  }
+  #emit(t) { this.dispatchEvent(new Event(t)); }
+
+  async load(track, { mono = false, onProgress = () => {} } = {}) {
+    this.unload();
+    const token = ++this.#token, c = audio();
+    this.master;
+    const names = STEM_ORDER.filter(n => track.stems?.[n]);
+    const stems = [];
+    let duration = 0;
+    for (const [i, name] of names.entries()) {
+      onProgress(i / names.length);
+      const key = track.stems[name];
+      let buf = key.startsWith('demo:') ? await demoStem(key.slice(5), c.sampleRate) : await c.decodeAudioData(await bytes(key));
+      if (token !== this.#token) return false;
+      if (mono && buf.numberOfChannels > 1) {
+        const m = c.createBuffer(1, buf.length, buf.sampleRate), d = m.getChannelData(0), l = buf.getChannelData(0), r = buf.getChannelData(1);
+        for (let j = 0; j < d.length; j++) d[j] = (l[j] + r[j]) / 2;
+        buf = m;
+      }
+      duration = Math.max(duration, buf.duration);
+      const gain = c.createGain(), pan = c.createStereoPanner(), meter = c.createAnalyser();
+      meter.fftSize = 512;
+      gain.connect(pan).connect(this.out);
+      gain.connect(meter);
+      stems.push({ name, buf, peaks: peaks(buf), gain, pan, meter, src: null, node: null, mix: { gain: 1, pan: 0, mute: false, solo: false } });
+    }
+    Object.assign(this, { id: track.id, stems, duration });
+    this.#base = 0; this.#stretch = false; this.loop = null;
+    this.applyMix();
+    if (this.rate !== 1 || this.semitones) await this.#toStretch();
+    this.#emit('load');
+    return true;
+  }
+  unload() {
+    this.#token++;
+    this.pause(); this.#resume = false;
+    for (const s of this.stems) { s.gain.disconnect(); s.pan.disconnect(); s.node?.disconnect(); s.node?.dropBuffers(); }
+    this.stems = []; this.id = null; this.duration = 0; this.#base = 0; this.rate = 1; this.semitones = 0; this.loop = null;
+    this.#emit('load');
+  }
+  async #toStretch() {
+    if (this.#stretch) return;
+    const c = audio();
+    const { default: Stretch } = await import('/stretch.mjs');
+    for (const s of this.stems) {
+      s.node = await Stretch(c, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      const ch = Array.from({ length: s.buf.numberOfChannels }, (_, i) => s.buf.getChannelData(i).slice());
+      s.buf = null; // the worklet has its own copy now
+      await s.node.addBuffers(ch, ch.map(x => x.buffer));
+      s.node.connect(s.gain);
+    }
+    this.#stretch = true;
+  }
+
+  get position() {
+    if (!this.playing) return this.#base;
+    let p = this.#base + Math.max(0, ctx.currentTime - this.#t0) * this.rate;
+    const l = this.loop;
+    if (l && this.#base < l.end && p >= l.end) p = l.start + ((p - l.start) % (l.end - l.start));
+    return Math.min(p, this.duration);
+  }
+  // When will (or did) this position start sounding? Used to line the click up with the track.
+  get anchor() { return { base: this.#base, t0: this.#t0 }; }
+
+  play(at) {
+    if (!this.stems.length || this.playing) return;
+    if (this.#moving) { this.#resume = true; return; }
+    const c = audio();
+    if (this.#base >= this.duration - 0.05) this.#base = 0;
+    this.#t0 = at ?? c.currentTime + (this.#stretch ? 0.25 : 0.08);
+    this.#start();
+    this.playing = true;
+    clearInterval(this.#timer);
+    this.#timer = setInterval(() => { if (this.position >= this.duration - 0.02 && !this.loop) { this.pause(); this.#base = 0; this.#emit('ended'); this.#emit('state'); } }, 200);
+    this.#emit('state');
+  }
+  #start() {
+    const l = this.loop && this.#base < this.loop.end ? this.loop : null;
+    for (const s of this.stems) {
+      if (this.#stretch) {
+        s.node.schedule({
+          output: this.#t0, active: true, input: this.#base, rate: this.rate,
+          semitones: s.name === 'drums' ? 0 : this.semitones, // drums have no key
+          loopStart: l?.start || 0, loopEnd: l?.end || 0,
+        });
+      } else {
+        const src = s.src = ctx.createBufferSource();
+        src.buffer = s.buf;
+        if (l) Object.assign(src, { loop: true, loopStart: l.start, loopEnd: l.end });
+        src.connect(s.gain);
+        src.start(this.#t0, this.#base);
+      }
+    }
+  }
+  pause() {
+    if (!this.playing) return;
+    this.#base = this.position;
+    this.playing = false;
+    clearInterval(this.#timer);
+    for (const s of this.stems) {
+      if (s.src) { try { s.src.stop(); } catch { /* never started */ } s.src.disconnect(); s.src = null; }
+      s.node?.stop();
+    }
+    this.#emit('state');
+  }
+  seek(t) {
+    const was = this.playing;
+    this.pause();
+    this.#base = Math.max(0, Math.min(t, this.duration));
+    if (was) this.play(); else this.#emit('state');
+  }
+  async setSpeedAndKey(rate, semitones) {
+    if (rate === this.rate && semitones === this.semitones) return;
+    const id = this.id;
+    this.#resume ||= this.playing;
+    this.pause();
+    this.rate = rate; this.semitones = semitones;
+    // Several changes can arrive while the stems are still moving over. They share one move.
+    if (this.stems.length && !this.#stretch) await (this.#moving ??= this.#toStretch().finally(() => { this.#moving = null; }));
+    if (this.id === id && this.#resume) { this.#resume = false; this.play(); } else this.#emit('state');
+  }
+  setLoop(loop) {
+    const was = this.playing;
+    this.pause();
+    this.loop = loop && loop.end - loop.start > 0.2 ? { start: loop.start, end: Math.min(loop.end, this.duration) } : null;
+    if (this.loop && (this.#base < loop.start || this.#base >= loop.end)) this.#base = loop.start;
+    if (was) this.play(); else this.#emit('state');
+  }
+  applyMix(mix) {
+    for (const s of this.stems) if (mix?.[s.name]) Object.assign(s.mix, mix[s.name]);
+    const solo = this.stems.some(s => s.mix.solo);
+    for (const s of this.stems) {
+      const on = !s.mix.mute && (!solo || s.mix.solo);
+      s.gain.gain.setTargetAtTime(on ? s.mix.gain ** 2 : 0, ctx.currentTime, 0.015);
+      s.pan.pan.setTargetAtTime(s.mix.pan, ctx.currentTime, 0.015);
+    }
+    this.#emit('mix');
+  }
+  getMix() { return Object.fromEntries(this.stems.map(s => [s.name, { ...s.mix }])); }
+  level(s) {
+    const d = s.scratch ??= new Float32Array(512);
+    s.meter.getFloatTimeDomainData(d);
+    let m = 0;
+    for (const x of d) m = Math.max(m, Math.abs(x));
+    return m;
+  }
+}
+export const engine = new Engine();
+
+function peaks(buf, n = 600) {
+  const d = buf.getChannelData(0), step = Math.floor(d.length / n) || 1, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let m = 0; for (let j = i * step, e = Math.min(j + step, d.length); j < e; j += 7) { const v = Math.abs(d[j]); if (v > m) m = v; } out[i] = m; }
+  return out;
+}
+
+export const offline = {
+  async save(keys, onProgress = () => {}) {
+    const c = await caches.open(AUDIO_CACHE);
+    for (const [i, k] of keys.entries()) { if (!/^(demo|device):/.test(k) && !(await c.match(audioUrl(k)))) await c.add(audioUrl(k)); onProgress((i + 1) / keys.length); }
+  },
+  // Device-only tracks have no other copy, so clearing downloads leaves them alone.
+  async clear() { const c = await caches.open(AUDIO_CACHE); for (const r of await c.keys()) if (!r.url.includes('/device:')) await c.delete(r); },
+  async keep(key, blob) { await (await caches.open(AUDIO_CACHE)).put(audioUrl(key), new Response(blob)); },
+  async drop(keys) { const c = await caches.open(AUDIO_CACHE); for (const k of keys) await c.delete(audioUrl(k)); },
+};
