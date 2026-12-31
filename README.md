@@ -14,7 +14,7 @@ Neither account needs a payment card. To keep it that way, stay on **Workers Fre
 
 ## Try it on your computer
 
-Needs Node 22 or later. The first run downloads the splitting model, about 98 MB.
+Needs Node 22 or later. The first build downloads the splitting and listening models, about 700 MB, and keeps them in `.model`. Set `SKIP_DOWNLOADS=1` to build with only what's already there.
 
 ```
 npm install
@@ -39,18 +39,32 @@ Open http://localhost:8787. Without Firebase, everything is saved in your browse
 
 **2. Cloudflare**
 1. In `wrangler.jsonc`, list the emails of people who may share backing tracks in `ALLOWED_EMAILS`. Everyone else can still use the app and keep tracks on their own device.
-2. Run:
-   ```
-   npx wrangler login
-   npm run deploy
-   ```
+2. Connect this repository under Workers & Pages, with the deploy command `npx wrangler deploy`. Every push publishes the app again. Or, from your computer, run `npx wrangler login` and then `npm run deploy`.
 3. In Firebase, under Authentication, Settings, Authorized domains, add your `workers.dev` address.
+
+The build log ends with the splitting models it included. If one couldn't be downloaded, the app offers the others. Run the build again to retry.
 
 ## Splitting songs
 
-Use a laptop or desktop with Chrome or Edge. The model downloads once per device. Phones may run out of memory, but they play shared tracks fine.
+| Choice | Model | Needs |
+|---|---|---|
+| Best sound, six parts | BS-RoFormer SW | Chrome or Edge on a computer with a graphics chip |
+| Six parts | HTDemucs 6s | Any computer, slower without a graphics chip |
+| Quick, four parts | HTDemucs | Any computer. The lightest |
 
-To change the model later, edit `MODELS` in `src/app/split/worker.js`. It accepts HTDemucs models exported to ONNX.
+Models are part of the published site, so splitting doesn't depend on other websites. They download once per device. To change one, edit `MODELS` in `build.mjs`. Files over 25 MB are cut into pieces, because that's Cloudflare's limit.
+
+## Click and lyric timing
+
+After a split, the app finds the beat from the drums. If the tempo drifts, the click follows it beat by beat. It then listens to the vocals and matches them to the words in your chart, so the chart scrolls with the singing. Add the words before splitting for the best result.
+
+For older tracks, or when a match is off, open **Timing** on the song: detect again, tap the beat, or tap each line as it's sung.
+
+## Adding songs
+
+Press **Add**, then search Google, paste a chart, open a PDF or type it. Text copied from a website is tidied up: menus, ads and tablature are left out, headings and chords are lined up, and the title, artist, key, capo and tempo are filled in. You can see what was left out and put it back. The rules are in `src/app/paste.js`.
+
+From a setlist, **New song** saves the song to your library and to that setlist. On Android, once the app is installed, you can also share text to it from the browser.
 
 ## Writing charts
 
@@ -69,4 +83,4 @@ npm run test:rules   # Firestore rules, needs Java
 
 ## Third-party work
 
-HTDemucs by Meta, ONNX Runtime Web, Signalsmith Stretch, LAME (through wasm-media-encoders), Preact, PDF.js, Firebase JS SDK, jose, Bricolage Grotesque and Figtree. Each keeps its own licence. Meta publishes Demucs under MIT, and most exports of the model repeat that. The npm package used for the four-part model says the weights are for personal and research use. Check this before using the app commercially.
+HTDemucs by Meta, ONNX Runtime Web, Signalsmith Stretch, LAME (through wasm-media-encoders), Preact, PDF.js, Firebase JS SDK, jose, Transformers.js, Whisper by OpenAI, Red Hat Display and Red Hat Text. Each keeps its own licence. Meta publishes Demucs under MIT, and most exports of the model repeat that. The npm package used for the four-part model says the weights are for personal and research use. The BS-RoFormer SW weights are shared publicly without a stated licence. Check both before using the app commercially.

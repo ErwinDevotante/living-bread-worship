@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { audio, engine } from './audio/engine.js';
-import { IconBtn, attempt } from './ui.jsx';
+import { IconBtn, attempt, files } from './ui.jsx';
 
-const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread-takes', 1); r.onupgradeneeded = () => r.result.createObjectStore('takes', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const run = async (mode, f) => { const d = await idb(); return new Promise((ok, no) => { const q = f(d.transaction('takes', mode).objectStore('takes')); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); };
+const run = (mode, f) => files('takes', f, mode === 'readwrite');
 
 export function Camera({ title, beforeStart, start, stop }) {
   const v = useRef(), rec = useRef(), stream = useRef(), nodes = useRef([]);
   const [on, setOn] = useState(false), [recording, setRecording] = useState(false), [takes, setTakes] = useState([]);
   const refresh = () => run('readonly', s => s.getAll()).then(l => setTakes(l.filter(t => t.title === title).reverse()));
   const off = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; nodes.current.forEach(n => n.disconnect()); nodes.current = []; };
-  useEffect(() => { refresh(); return () => { if (rec.current?.state === 'recording') rec.current.stop(); off(); }; }, []);
+  useEffect(() => { refresh().catch(() => {}); return () => { if (rec.current?.state === 'recording') rec.current.stop(); off(); }; }, []);
   const open = attempt(async () => {
     try { stream.current = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 } }, audio: { echoCancellation: false, noiseSuppression: false } }); }
     catch { throw new Error('Allow the camera and microphone to record.'); }

@@ -1,22 +1,10 @@
 // The sound maths around the Demucs model: spectrogram in, spectrogram out. Follows Meta's HTDemucs (MIT).
+import { hann, makeFFT, mirror } from './fft.js';
 export const RATE = 44100, SEG = 343980, N = 4096, HOP = 1024, BINS = 2048, FRAMES = 336;
 const PAD = 1536, H = N / 2;
 
-const cos = new Float32Array(H), sin = new Float32Array(H), rev = new Uint16Array(N), win = new Float32Array(N);
-for (let i = 0; i < H; i++) { cos[i] = Math.cos((2 * Math.PI * i) / N); sin[i] = Math.sin((2 * Math.PI * i) / N); }
-for (let i = 0, b = Math.log2(N); i < N; i++) { let r = 0; for (let j = 0; j < b; j++) r |= ((i >> j) & 1) << (b - 1 - j); rev[i] = r; win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); }
-function fft(re, im) {
-  for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
-  for (let len = 2; len <= N; len <<= 1) {
-    const h = len >> 1, step = N / len;
-    for (let i = 0; i < N; i += len) for (let k = 0, w = 0; k < h; k++, w += step) {
-      const p = i + k, q = p + h, c = cos[w], s = sin[w], tr = re[q] * c + im[q] * s, ti = im[q] * c - re[q] * s;
-      re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
-    }
-  }
-}
+const fft = makeFFT(N), win = hann(N);
 const re = new Float32Array(N), im = new Float32Array(N), norm = 1 / Math.sqrt(N);
-const mirror = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i : 2 * (n - 1) - i; return i; };
 
 // Two real channels at once: left goes in the real part, right in the imaginary part.
 export function forward(l, r) {
@@ -56,27 +44,35 @@ export function inverse(data, from, l, r) {
 }
 
 /** Splits a stereo song piece by piece, fading each piece into the next.
- *  run(l, r) gives [{ l, r }] for one segment. Returns the parts, in the model's order. */
-export async function separate(L, R, parts, run, onProgress = () => {}) {
+ *  run(l, r) gives [{ l, r }] for one piece. Finished sound goes straight to onBlock(part, l, r) in order,
+ *  so memory use stays flat however long the song is. */
+export async function separate({ L, R, parts, chunk = SEG, normalize = true, run, onBlock, onProgress = () => {} }) {
   const len = L.length;
-  let mean = 0, sq = 0;
-  for (let i = 0; i < len; i++) { const m = (L[i] + R[i]) / 2; mean += m; sq += m * m; }
-  mean /= len; const std = Math.sqrt(Math.max(sq / len - mean * mean, 0)) + 1e-8;
-  const out = Array.from({ length: parts }, () => [new Float32Array(len), new Float32Array(len)]), weight = new Float32Array(len);
-  const step = Math.floor(SEG * 0.75), total = Math.max(1, Math.ceil((len - SEG * 0.25) / step));
+  let mean = 0, std = 1;
+  if (normalize) {
+    let sq = 0;
+    for (let i = 0; i < len; i++) { const m = (L[i] + R[i]) / 2; mean += m; sq += m * m; }
+    mean /= len; std = Math.sqrt(Math.max(sq / len - mean * mean, 0)) + 1e-8;
+  }
+  const step = Math.floor(chunk * 0.75), total = Math.max(1, Math.ceil((len - (chunk - step)) / step));
+  const keep = Array.from({ length: parts }, () => [new Float32Array(chunk), new Float32Array(chunk)]), weight = new Float32Array(chunk);
   for (let n = 0; n < total; n++) {
-    const start = n * step, l = new Float32Array(SEG), r = new Float32Array(SEG), have = Math.min(SEG, len - start), pad = (SEG - have) >> 1;
-    for (let i = 0; i < SEG; i++) { const j = start - pad + i; if (j >= 0 && j < len) { l[i] = (L[j] - mean) / std; r[i] = (R[j] - mean) / std; } }
+    const start = n * step, l = new Float32Array(chunk), r = new Float32Array(chunk), have = Math.min(chunk, len - start), pad = (chunk - have) >> 1;
+    for (let i = 0; i < chunk; i++) { const j = start - pad + i; if (j >= 0 && j < len) { l[i] = (L[j] - mean) / std; r[i] = (R[j] - mean) / std; } }
     const res = await run(l, r);
     for (let i = 0; i < have; i++) {
-      const w = Math.min(i + 1, SEG - i) / (SEG / 2), j = start + i;
-      weight[j] += w;
-      for (let p = 0; p < parts; p++) { out[p][0][j] += w * res[p].l[pad + i]; out[p][1][j] += w * res[p].r[pad + i]; }
+      const w = Math.min(i + 1, chunk - i) / (chunk / 2);
+      weight[i] += w;
+      for (let p = 0; p < parts; p++) { keep[p][0][i] += w * res[p].l[pad + i]; keep[p][1][i] += w * res[p].r[pad + i]; }
     }
+    const ready = n === total - 1 ? have : step;
+    for (let p = 0; p < parts; p++) {
+      const block = keep[p].map(k => { const o = new Float32Array(ready); for (let i = 0; i < ready; i++) o[i] = (k[i] / weight[i]) * std + mean / parts; k.copyWithin(0, ready); k.fill(0, chunk - ready); return o; });
+      await onBlock(p, block[0], block[1]);
+    }
+    weight.copyWithin(0, ready); weight.fill(0, chunk - ready);
     onProgress((n + 1) / total);
   }
-  for (const [a, b] of out) for (let i = 0; i < len; i++) { a[i] = (a[i] / weight[i]) * std + mean / parts; b[i] = (b[i] / weight[i]) * std + mean / parts; }
-  return out;
 }
 export function unpack(spec, wave, parts) {
   return Array.from({ length: parts }, (_, p) => {

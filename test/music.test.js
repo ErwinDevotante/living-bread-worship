@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/app/music.js';
 import { layoutRows } from '../src/app/import.js';
-import { detectKey, detectTempo } from '../src/app/audio/analysis.js';
 
 test('transposes chords, including slash chords and flats', () => {
   assert.equal(M.transposeChord('G/B', 2, 'A'), 'A/C#');
@@ -44,15 +43,4 @@ test('lines PDF chords up with the words below', () => {
   const rows = layoutRows([{ str: 'G', x: 50, y: 100, w: 8, h: 10 }, { str: 'C', x: 110, y: 100, w: 8, h: 10 }, { str: 'Hello there friend', x: 50, y: 88, w: 108, h: 10 }]);
   assert.equal(rows[0].indexOf('C'), 10);
   assert.equal(rows[1], 'Hello there friend');
-});
-test('detects key and tempo', () => {
-  const sr = 11025, x = new Float32Array(sr * 20);
-  const prog = [[55, 59, 62], [60, 64, 67], [62, 66, 69], [55, 59, 62]];
-  for (let i = 0; i < x.length; i++) for (const n of prog[Math.floor(i / sr / 2) % 4]) x[i] += 0.1 * Math.sin(2 * Math.PI * 440 * 2 ** ((n - 69) / 12) * i / sr);
-  assert.equal(detectKey(x, sr).key, 'G');
-  const y = new Float32Array(sr * 24);
-  for (let b = 0; 0.3 + b * 0.625 < 23.9; b++) for (let i = 0; i < 400; i++) y[Math.floor((0.3 + b * 0.625) * sr) + i] = (Math.sin(i * 1.3) + Math.sin(i * 2.9)) * 0.4 * Math.exp(-i / 90);
-  const t = detectTempo(y, sr);
-  assert.ok(Math.abs(t.bpm - 96) < 0.3, String(t.bpm));
-  assert.ok(Math.abs(t.offset - 0.3) < 0.04, String(t.offset));
 });

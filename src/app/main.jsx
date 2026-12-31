@@ -1,45 +1,72 @@
-import { render } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { Component, render } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import { auth, initStore, isLocal } from './store.js';
 import * as P from './pages.jsx';
-import { SplitPage } from './split/page.jsx';
-import { Bread, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, prefs, store, usePath, user } from './ui.jsx';
+import { SplitPage } from './track.jsx';
+import { Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
+import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
+import { Tools } from './tools.jsx';
 
-const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/band', 'Band', /^\/band/, 'users']];
-const notice = store(!sessionStorage.livingbreadHide);
+const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['add', 'Add'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/band', 'Band', /^\/band/, 'users']];
+const notice = store(!sessionStorage.livingbreadHide), fresh = store(false);
 
+// If one screen breaks, the rest of the app keeps working.
+class Guard extends Component {
+  componentDidCatch(e) { console.error(e); this.setState({ e }); }
+  componentWillReceiveProps(n) { if (n.path !== this.props.path) this.setState({ e: null }); }
+  render() {
+    if (!this.state.e) return this.props.children;
+    return <div class="empty"><h1>This screen ran into a problem</h1><p>Your songs and setlists are safe. Reload to carry on.</p><div class="row"><button class="main" onClick={() => location.reload()}>Reload</button><button onClick={() => { this.setState({ e: null }); go('/'); }}>Go home</button></div><details><summary>Details</summary><p>{String(this.state.e?.message || this.state.e)}</p></details></div>;
+  }
+}
+function Status() {
+  const [on, set] = useState(navigator.onLine), f = fresh.use();
+  useEffect(() => { const x = () => set(navigator.onLine); addEventListener('online', x); addEventListener('offline', x); return () => { removeEventListener('online', x); removeEventListener('offline', x); }; }, []);
+  if (!on) return <div class="notice warn" role="status"><p>You're offline. Downloaded songs still work, and changes are sent when you're back.</p></div>;
+  return f && <div class="notice" role="status"><p>A new version is ready.</p><button onClick={() => location.reload()}>Update now</button></div>;
+}
 function App() {
-  const path = usePath(), u = user.use(), show = notice.use();
-  const [a, b, c, d] = path.split('/').slice(1).map(decodeURIComponent);
-  const focus = (a === 'songs' && b && c !== 'edit') || a === 'perform' || a === 'split'; // give the music the whole screen on phones
+  const path = usePath(), u = user.use(), show = notice.use(), win = panel.use(), unread = P.useUnread(), setHere = P.here.use(), shut = () => panel.set(null);
+  let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
+  const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
   useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : ''].join(' '); }, [focus, a]);
+  useEffect(() => { if (['signin', 'settings', 'midi'].includes(a)) { panel.set(a); go('/', true); } }, [a]);
+  useEffect(() => { if (u) resumeAdd(); }, [!!u]);
+  // Text shared to the app from a phone's browser arrives here.
+  useEffect(() => { if (a !== 'add' || u === undefined) return; const x = new URLSearchParams(location.search), text = [x.get('title'), x.get('text')].filter(Boolean).join('\n'), many = /\n/.test(x.get('text') || ''); go('/songs', true); openAdd(many ? { text } : { q: (x.get('title') || x.get('text') || '').replace(/https?:\S+/g, '').replace(/\s*(chords?|lyrics|tabs?)\b.*$/i, '').trim() }); }, [a, u === undefined]);
+  const need = ['band', 'join', 'split'].includes(a) || c === 'edit';
   let page;
   if (u === undefined) page = <Loading />;
-  else if ((['band', 'join', 'split'].includes(a) || c === 'edit') && !u) page = <P.SignIn back />;
-  else if (!a) page = <P.Home />;
-  else if (a === 'songs') page = !b ? <P.Songs key={u?.uid} /> : c === 'edit' ? <P.SongEdit key={b} id={b} /> : <P.SongPage key={b} id={b} />;
+  else if (need && !u) page = <div class="empty"><h1>Sign in to continue</h1><p>{a === 'join' ? 'You\'ve been invited. Sign in or create an account to join.' : 'This part is for the worship team.'}</p><button class="main big" onClick={() => panel.set('signin')}>Sign in</button></div>;
+  else if (!a || ['signin', 'settings', 'midi'].includes(a)) page = <P.Home />;
+  else if (a === 'songs') page = !b ? <P.Songs key={u?.uid} /> : <P.SongPage key={b} id={b} editing={c === 'edit'} />;
   else if (a === 'split' && b) page = <SplitPage id={b} />;
   else if (a === 'setlists') page = b ? <P.SetlistPage key={b} id={b} /> : <P.Setlists key={u?.uid} />;
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
   else if (a === 'band') page = <P.Band id={b} tab={c} />;
-  else if (a === 'midi') page = <P.MidiPage />;
-  else if (a === 'settings') page = <P.Settings />;
-  else if (a === 'signin') page = <P.SignIn />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;
-  // The split page is isolated, so leaving it needs a full page load.
-  const leave = a === 'split' ? { onClick: undefined } : {};
   return <><a class="skip" href="#main">Skip to content</a>
-    <header class="top"><Link to="/" class="logo" {...leave}><Bread /><span>Living Bread <b>Music</b></span></Link>
-      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined} {...leave}><Icon n={icon} />{name}</Link>)}</nav>
-      {u === null ? <Link class="btn" to="/signin">Sign in</Link> : u && <Link to="/settings" class="avatar" aria-label="Preferences" title="Preferences" {...leave}>{u.name[0].toUpperCase()}</Link>}</header>
+    <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Music<small>Jesus the Living Bread Church</small></span></Link>
+      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/band' && unread && <i class="dot" title="New messages" />}</Link>)}</nav>
+      {u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
+    <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the band.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
-    <main id="main">{page}</main><Toasts /><Confirm /></>;
+    <main id="main"><Guard path={path}>{page}</Guard></main>
+    {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}
+    <Confirm /><Toasts /></>;
 }
 
 applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+// After an update, an old tab may ask for files that no longer exist. Reload once to get the new ones.
+addEventListener('unhandledrejection', e => {
+  const m = String(e.reason?.message || '');
+  if (/dynamically imported module|Importing a module script failed/i.test(m) && !sessionStorage.livingbreadReloaded) { sessionStorage.livingbreadReloaded = 1; location.reload(); return; }
+  if (e.reason?.name === 'QuotaExceededError') toast('This device is out of storage space. Free some up in Preferences.', true);
+});
+addEventListener('keydown', e => { if (e.key === '/' && !e.target.closest?.('input,textarea,select,dialog')) { const f = document.getElementById('find') || document.querySelector('input[type=search]'); if (f) { e.preventDefault(); f.focus(); } } });
 (async () => {
   let c; // remembered, so the app opens without a connection
   try { c = await api('/config'); localStorage.setItem('livingbread:config', JSON.stringify(c)); }
@@ -50,5 +77,10 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme
   auth.onChange(u => user.set(u));
   if (prefs.get().midiOn) connectMidi();
   render(<App />, document.getElementById('app'));
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
-})();
+  setTimeout(() => sessionStorage.removeItem('livingbreadReloaded'), 10000);
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) fresh.set(true); });
+    navigator.serviceWorker.register('/sw.js').then(r => setInterval(() => r.update().catch(() => {}), 3600e3)).catch(() => {});
+  }
+})().catch(e => { console.error(e); document.getElementById('app').innerHTML = '<div class="empty"><h1>The app couldn\'t start</h1><p>Check your connection and reload the page.</p><p id="why"></p></div>'; document.getElementById('why').textContent = e.message; });

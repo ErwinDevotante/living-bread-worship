@@ -9,7 +9,7 @@ export const audioUrl = key => '/api/audio/' + key;
 let ctx;
 export function audio() {
   ctx ??= new AudioContext({ latencyHint: 'interactive' });
-  if (ctx.state !== 'running') ctx.resume();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
   return ctx;
 }
 async function bytes(key) {
@@ -20,6 +20,14 @@ async function bytes(key) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Couldn\'t load the audio.');
   return r.arrayBuffer();
 }
+
+// Accepts a stored key, a demo part or a file, and gives back decoded sound.
+export async function stemAudio(k) {
+  if (k instanceof Blob) return audio().decodeAudioData(await k.arrayBuffer());
+  return k.startsWith('demo:') ? demoStem(k.slice(5), audio().sampleRate) : audio().decodeAudioData(await bytes(k));
+}
+// Phones pause sound for calls and when the screen locks. Start again when the app comes back.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); });
 
 class Engine extends EventTarget {
   id = null; stems = []; duration = 0; playing = false; rate = 1; semitones = 0; loop = null;
@@ -46,7 +54,7 @@ class Engine extends EventTarget {
     for (const [i, name] of names.entries()) {
       onProgress(i / names.length);
       const key = track.stems[name];
-      let buf = key.startsWith('demo:') ? await demoStem(key.slice(5), c.sampleRate) : await c.decodeAudioData(await bytes(key));
+      let buf = await stemAudio(key).catch(e => { throw e.name === 'EncodingError' ? new Error(`The ${name} part is damaged. Replace the backing track.`) : e; });
       if (token !== this.#token) return false;
       if (mono && buf.numberOfChannels > 1) {
         const m = c.createBuffer(1, buf.length, buf.sampleRate), d = m.getChannelData(0), l = buf.getChannelData(0), r = buf.getChannelData(1);
@@ -71,6 +79,7 @@ class Engine extends EventTarget {
     this.#token++;
     this.pause(); this.#resume = false;
     for (const s of this.stems) { s.gain.disconnect(); s.pan.disconnect(); s.node?.disconnect(); s.node?.dropBuffers(); }
+    if (this.out) this.out.gain.value = 1;
     this.stems = []; this.id = null; this.duration = 0; this.#base = 0; this.rate = 1; this.semitones = 0; this.loop = null;
     this.#emit('load');
   }

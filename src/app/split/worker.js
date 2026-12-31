@@ -1,85 +1,69 @@
 // Splits a song into parts on this device. Nothing is sent anywhere, so it costs nothing to run.
 import { createMp3Encoder } from 'wasm-media-encoders';
 import { BINS, FRAMES, RATE, SEG, forward, separate, unpack } from './dsp.js';
+import { istft, stft } from './roformer.js';
 
-const MODELS = {
-  // Four parts. The model is served with the app itself.
-  4: { parts: ['drums', 'bass', 'other', 'vocals'], manifest: '/model/four.json' },
-  // Six parts. Pinned to one exact version of an MIT-licensed export on Hugging Face.
-  6: { parts: ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'], url: 'https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/0c850a01007f48d94900b21b49a0d0ae1a17239f/htdemucs_6s.onnx', size: 285e6 },
-};
+import { download } from './download.js';
+
 const say = m => postMessage(m);
+const manifest = async url => { const r = await fetch(url).catch(() => null); if (!r?.ok) throw new Error('The splitter files are missing from the site. Publish the app again.'); return r.json(); };
 
-async function download(urls, size, onBytes) {
-  const store = await caches.open('livingbread-model').catch(() => null), out = new Uint8Array(size);
-  let at = 0;
-  for (const url of urls) {
-    const hit = await store?.match(url), r = hit || await fetch(url);
-    if (!r.ok) throw new Error('The splitter couldn\'t be downloaded. Check your connection and try again.');
-    const parts = [], reader = r.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value); at += value.length; onBytes(at / size, !!hit);
-    }
-    const blob = new Blob(parts);
-    parts.length = 0;
-    if (!hit) await store?.put(url, new Response(blob)).catch(() => {}); // a full disk is fine, it just downloads again next time
-    const b = new Uint8Array(await blob.arrayBuffer());
-    if (at > out.length) { const big = new Uint8Array(at); big.set(out.subarray(0, at - b.length)); big.set(b, at - b.length); return { data: big }; }
-    out.set(b, at - b.length);
-  }
-  return { data: out.subarray(0, at) };
-}
-const manifest = async url => { const r = await fetch(url); if (!r.ok) throw new Error('The splitter files are missing. Deploy the app again.'); return r.json(); };
-
-async function start(count, force) {
-  const m = MODELS[count], files = m.manifest ? await manifest(m.manifest) : { files: [m.url], size: m.size };
-  const { data } = await download(files.files, files.size, (at, saved) => say({ step: 'model', at, saved }));
+async function start(id, force) {
+  const m = await manifest(`/model/${id}.json`);
+  const data = await download(m, (at, saved) => say({ step: 'model', at, saved, size: m.size }));
   say({ step: 'warm' });
-  const gpu = force !== 'wasm' && navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null);
-  for (const how of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
+  const gpu = force !== 'wasm' && navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (m.gpu && !gpu && force !== 'wasm-test') throw Object.assign(new Error('no graphics'), { fallback: true });
+  for (const how of gpu ? (m.gpu ? ['webgpu'] : ['webgpu', 'wasm']) : ['wasm']) {
     try {
       const ort = how === 'webgpu' ? await import('onnxruntime-web/webgpu') : await import('onnxruntime-web/wasm');
       const engine = await manifest(`/ort/${how}.json`);
-      ort.env.wasm.wasmBinary = (await download(engine.files, engine.size, () => {})).data.slice().buffer;
+      ort.env.wasm.wasmBinary = (await download(engine)).buffer;
       ort.env.wasm.wasmPaths = { mjs: engine.mjs };
       ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 2) : 1;
       const session = await ort.InferenceSession.create(data, { executionProviders: [how] });
-      const run = async (l, r) => {
+      const tensor = (d, dims) => new ort.Tensor('float32', d, dims);
+      const run = m.kind === 'roformer' ? async (l, r) => {
+        const s = stft(l, r), dims = [1, 2, 1025, s.T], out = await session.run({ spec_real: tensor(s.real, dims), spec_imag: tensor(s.imag, dims) });
+        const re = await out.out_spec_real.getData(), im = await out.out_spec_imag.getData();
+        const res = m.parts.map((_, p) => istft(re, im, p * 2 * 1025 * s.T, l.length));
+        Object.values(out).forEach(t => t.dispose());
+        return res;
+      } : async (l, r) => {
         const mix = new Float32Array(2 * SEG); mix.set(l); mix.set(r, SEG);
-        const feeds = { [session.inputNames[0]]: new ort.Tensor('float32', mix, [1, 2, SEG]) };
-        if (session.inputNames[1]) feeds[session.inputNames[1]] = new ort.Tensor('float32', forward(l, r), [1, 4, BINS, FRAMES]);
-        const out = Object.values(await session.run(feeds));
-        const spec = out.find(t => t.dims.length === 5), wave = out.find(t => t.dims.length === 4);
+        const feeds = { [session.inputNames[0]]: tensor(mix, [1, 2, SEG]) };
+        if (session.inputNames[1]) feeds[session.inputNames[1]] = tensor(forward(l, r), [1, 4, BINS, FRAMES]);
+        const out = Object.values(await session.run(feeds)), spec = out.find(t => t.dims.length === 5), wave = out.find(t => t.dims.length === 4);
         const res = unpack(spec && await spec.getData(), await wave.getData(), m.parts.length);
         out.forEach(t => t.dispose());
-        if (!Number.isFinite(res[0].l[1000]) || !Number.isFinite(res[3].l[1000])) throw new Error('bad output');
         return res;
       };
-      await run(new Float32Array(SEG).map(() => Math.random() - 0.5), new Float32Array(SEG).map(() => Math.random() - 0.5)); // proves this device can do it
+      // One noisy test piece proves this device gives real answers, not silence or garbage.
+      const noise = () => new Float32Array(m.chunk).map(() => Math.random() - 0.5), test = await run(noise(), noise());
+      let loud = 0; for (const p of test) for (let i = 0; i < m.chunk; i += 997) loud += Math.abs(p.l[i]);
+      if (!Number.isFinite(loud) || loud < 1e-3) throw new Error('bad output');
       say({ step: 'ready', how, threads: ort.env.wasm.numThreads });
-      return { parts: m.parts, run, release: () => session.release() };
-    } catch (e) { console.warn(how, e); if (how === 'wasm') throw new Error('This device ran out of memory. Try again on a computer, with other tabs closed.'); }
+      return { ...m, run, release: () => session.release() };
+    } catch (e) {
+      console.warn(how, e);
+      if (m.gpu) throw Object.assign(new Error('graphics failed'), { fallback: true });
+      if (how === 'wasm') throw new Error('This device ran out of memory. Close other tabs, or split the song on a computer.');
+    }
   }
 }
 
-async function mp3([l, r]) {
-  const e = await createMp3Encoder();
-  e.configure({ sampleRate: RATE, channels: 2, bitrate: 128 });
-  const out = [];
-  for (let i = 0; i < l.length; i += RATE) out.push(e.encode([l.subarray(i, i + RATE), r.subarray(i, i + RATE)]).slice());
-  out.push(e.finalize().slice());
-  return new Blob(out, { type: 'audio/mpeg' });
-}
-
-onmessage = async ({ data: { L, R, count, force } }) => {
+onmessage = async ({ data: { L, R, model, force } }) => {
   try {
-    const s = await start(count, force), began = performance.now();
-    const out = await separate(L, R, s.parts.length, s.run, at => say({ step: 'split', at, left: ((performance.now() - began) / at) * (1 - at) / 1000 }));
+    const s = await start(model, force), began = performance.now();
+    const enc = [];
+    for (const _ of s.parts) { const e = await createMp3Encoder(); e.configure({ sampleRate: RATE, channels: 2, bitrate: 128 }); enc.push({ e, out: [] }); }
+    await separate({
+      L, R, parts: s.parts.length, chunk: s.chunk, normalize: s.kind !== 'roformer', run: s.run,
+      onBlock: (p, l, r) => { const { e, out } = enc[p]; for (let i = 0; i < l.length; i += 44100) out.push(e.encode([l.subarray(i, i + 44100), r.subarray(i, i + 44100)]).slice()); },
+      onProgress: at => say({ step: 'split', at, left: ((performance.now() - began) / at) * (1 - at) / 1000 }),
+    });
     s.release();
-    const files = {};
-    for (const [i, name] of s.parts.entries()) { say({ step: 'save', at: i / s.parts.length }); files[name] = await mp3(out[i]); out[i] = null; }
+    const files = Object.fromEntries(s.parts.map((n, i) => [n, new Blob([...enc[i].out, enc[i].e.finalize().slice()], { type: 'audio/mpeg' })]));
     say({ step: 'done', files });
-  } catch (e) { console.error(e); say({ step: 'error', error: e.message }); }
+  } catch (e) { console.error(e); say({ step: 'error', error: e.message, fallback: !!e.fallback }); }
 };

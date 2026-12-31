@@ -12,8 +12,9 @@
     "test:rules": "npx firebase-tools emulators:exec --only firestore --project demo-livingbread \"node test/rules.check.mjs\""
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^6.0.3",
-    "@fontsource-variable/figtree": "^6.0.1",
+    "@fontsource-variable/red-hat-display": "^6.0.1",
+    "@fontsource-variable/red-hat-text": "^6.0.1",
+    "@huggingface/transformers": "^4.4.0",
     "firebase": "^13.5.1",
     "jose": "^6.3.1",
     "onnxruntime-web": "^1.31.1",

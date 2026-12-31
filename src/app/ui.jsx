@@ -15,7 +15,7 @@ export function store(initial) {
 }
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
-const DEFAULTS = { theme: 'auto', font: 19, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {} };
+const DEFAULTS = { theme: 'auto', font: 19, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, bar: true };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() { const t = prefs.get().theme; document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; }
@@ -28,7 +28,14 @@ export function useDoc(path) {
 }
 export function useList(coll, q) {
   const [d, set] = useState(undefined), key = coll && JSON.stringify([coll, q]);
-  useEffect(() => { set(undefined); if (!coll) return; return db.watchList(coll, q || {}, set, () => { set([]); }); }, [key]);
+  useEffect(() => { set(undefined); if (!coll) return; 
+    let off = db.watchList(coll, q || {}, set, e => {
+      if (e?.code !== 'failed-precondition' || !q?.order) return set([]);
+      const [f, dir] = q.order; // the index isn't ready yet, so sort here instead
+      off = db.watchList(coll, { where: q.where, limit: q.limit }, l => set([...l].sort((a, b) => (a[f] > b[f] ? 1 : -1) * (dir === 'desc' ? -1 : 1))), () => set([]));
+    });
+    return () => off();
+  }, [key]);
   return d;
 }
 export async function api(path, { body, raw, method } = {}) {
@@ -43,12 +50,12 @@ const P = {
   play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7',
   plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5', loop: 'M4 12V9a3 3 0 013-3h12l-3-3M20 12v3a3 3 0 01-3 3H5l3 3',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z', save: 'M6 4h12v17l-6-4-6 4z', download: 'M12 4v11M7 11l5 5 5-5M5 20h14', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
-  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
+  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', minus: 'M5 12h14', file: 'M6 3h8l5 5v13H6zM14 3v5h5', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.800zM19 16v5M16.5 18.500h5', tune: 'M8 3v7a4 4 0 008 0V3M12 14v7M4 7h2M18 7h2', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4', copy: 'M8 8h12v12H8zM16 8V4H4v12h4', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', gear: 'M10.1 5.3L10.3 2.1L13.7 2.1L13.9 5.3L15.5 5.9L17.8 3.8L20.2 6.2L18.1 8.5L18.7 10.1L21.9 10.3L21.9 13.7L18.7 13.9L18.1 15.5L20.2 17.8L17.8 20.2L15.5 18.1L13.9 18.7L13.7 21.9L10.3 21.9L10.1 18.7L8.5 18.1L6.2 20.2L3.8 17.8L5.9 15.5L5.3 13.9L2.1 13.7L2.1 10.3L5.3 10.1L5.9 8.5L3.8 6.2L6.2 3.8L8.5 5.9zM12 9a3 3 0 110 6 3 3 0 010-6z', mixer: 'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M4 12h4M10 16h4M16 8h4', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
 };
 export const Icon = ({ n, fill }) => <svg viewBox="0 0 24 24" width="20" height="20" fill={fill || (['play', 'pause'].includes(n) ? 'currentColor' : 'none')} stroke="currentColor" stroke-width={['more', 'drag'].includes(n) ? 3.4 : 2} stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d={P[n]} /></svg>;
 export const IconBtn = ({ n, label, fill, class: c = '', ...p }) => <button type="button" class={'icon ' + c} aria-label={label} title={label} {...p}><Icon n={n} fill={fill} /></button>;
 
-export const Loading = () => <p class="quiet loading" role="status">Loading</p>;
+export const Loading = () => <div class="loading" role="status"><span class="sr">Loading</span><i /><i /><i /></div>;
 export function Menu({ label = 'More', items, icon = 'more' }) {
   const [on, set] = useState(false), r = useRef();
   useEffect(() => {
@@ -59,17 +66,36 @@ export function Menu({ label = 'More', items, icon = 'more' }) {
   }, [on]);
   return <div class="menu" ref={r}><IconBtn n={icon} label={label} aria-expanded={on} onClick={() => set(!on)} />{on && <div class="pop">{items.filter(Boolean).map(([n, name, fn, bad, off]) => <button key={name} disabled={off} class={bad ? 'bad' : ''} onClick={() => { set(false); fn(); }}><Icon n={n} />{name}</button>)}</div>}</div>;
 }
-export const Bread = () => <svg viewBox="0 0 40 32" width="40" height="32" aria-hidden="true"><path d="M3 20C3 9 10 3 20 3s17 6 17 17v4c0 3-2 5-5 5H8c-3 0-5-2-5-5z" fill="var(--crust)" /><g stroke="var(--score)" stroke-width="2.8" stroke-linecap="round"><path d="M10 17v5M15 12v13M20 9v17M25 13v11M30 17v5" /></g></svg>;
 const toasts = store([]);
-export function toast(text, bad) { const t = { id: Math.random(), text: text?.message || String(text), bad: bad || text instanceof Error }; toasts.set(l => [...l, t]); setTimeout(() => toasts.set(l => l.filter(x => x !== t)), t.bad ? 8000 : 3500); }
+export function toast(text, bad, undo, label = 'Undo') {
+  const t = { id: Math.random(), text: text?.message || String(text), bad: bad === true || text instanceof Error, undo, label };
+  toasts.set(l => [...l.filter(x => x.text !== t.text), t].slice(-3)); setTimeout(() => toasts.set(l => l.filter(x => x !== t)), t.bad || undo ? 8000 : 3500);
+}
 export const attempt = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e, true); } };
-export const Toasts = () => <div class="toasts" role="status">{toasts.use().map(t => <p key={t.id} class={t.bad ? 'bad' : ''}>{t.text}</p>)}</div>;
-
-export function Modal({ title, onClose, children, wide }) {
-  const r = useRef();
-  useEffect(() => { r.current.showModal(); }, []);
-  return <dialog ref={r} class={wide ? 'wide' : ''} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => e.target === r.current && onClose()}>
-    <div class="sheet"><header><h2>{title}</h2><IconBtn n="x" label="Close" onClick={onClose} /></header>{children}</div>
+// Shown in the browser's top layer, so messages are never hidden behind an open window.
+export function Toasts() {
+  const l = toasts.use(), r = useRef();
+  useEffect(() => { const e = r.current; if (!e.showPopover) return; if (e.matches(':popover-open')) e.hidePopover(); if (l.length) e.showPopover(); }, [l]);
+  return <div class="toasts" role="status" popover="manual" ref={r}>{l.map(t => <p key={t.id} class={t.bad ? 'bad' : ''}><span>{t.text}</span>{t.undo && <button onClick={() => { toasts.set(x => x.filter(y => y !== t)); t.undo(); }}>{t.label}</button>}</p>)}</div>;
+}
+// Holds the page still while a window is open. Counted, because windows can open on top of each other.
+let locks = 0, heldAt = 0;
+function lock() {
+  if (locks++) return;
+  heldAt = scrollY;
+  Object.assign(document.body.style, { position: 'fixed', top: `-${heldAt}px`, left: 0, right: 0, paddingRight: innerWidth - document.documentElement.clientWidth + 'px' });
+}
+function unlock() { if (--locks) return; Object.assign(document.body.style, { position: '', top: '', left: '', right: '', paddingRight: '' }); scrollTo({ top: heldAt, behavior: 'instant' }); }
+export function useLock(on) { useEffect(() => { if (!on) return; lock(); return unlock; }, [on]); }
+export function Modal({ title, onClose, children, wide, busy, class: c = '' }) {
+  const r = useRef(), down = useRef(false), close = useRef(onClose); close.current = busy ? () => {} : onClose;
+  useLock(true);
+  useEffect(() => { const had = document.activeElement, d = r.current; d.showModal(); if (document.activeElement?.getAttribute('aria-label') === 'Close') d.querySelector('h2')?.focus(); return () => { if (d.open) d.close(); if (had?.isConnected) had.focus?.({ preventScroll: true }); }; }, []);
+  // Only a press that starts and ends outside closes it, so selecting text and letting go outside doesn't.
+  // On phones, windows slide up from the bottom and can be pulled down to close.
+  const pull = useRef(null), grab = { onPointerDown: e => { if (busy || e.target.closest('button') || !matchMedia('(max-width: 760px)').matches) return; pull.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }, onPointerMove: e => { if (pull.current == null) return; r.current.style.transition = 'none'; r.current.style.transform = `translateY(${Math.max(0, e.clientY - pull.current)}px)`; }, onPointerUp: e => { if (pull.current == null) return; const by = e.clientY - pull.current; pull.current = null; r.current.style.transition = r.current.style.transform = ''; if (by > 90) close.current(); }, onPointerCancel: () => { pull.current = null; r.current.style.transition = r.current.style.transform = ''; } };
+  return <dialog ref={r} class={(wide ? 'wide ' : '') + c} aria-label={title} onCancel={e => { e.preventDefault(); if (e.target === r.current) close.current(); }} onPointerDown={e => { down.current = e.target === r.current; }} onClick={e => { if (e.target === r.current && down.current) close.current(); }}>
+    <div class="sheet"><header {...grab}><h2 tabIndex={-1}>{title}</h2>{!busy && <IconBtn n="x" label="Close" onClick={() => close.current()} />}</header><div class="body">{children}</div></div>
   </dialog>;
 }
 const ask = store(null);
@@ -77,10 +103,10 @@ export const confirmBox = (title, text, action) => new Promise(res => ask.set({ 
 export function Confirm() {
   const a = ask.use(); if (!a) return null;
   const done = v => { ask.set(null); a.res(v); };
-  return <Modal title={a.title} onClose={() => done(false)}><p>{a.text}</p><footer><button onClick={() => done(false)}>Cancel</button><button class="main" onClick={() => done(true)}>{a.action}</button></footer></Modal>;
+  return <Modal title={a.title} onClose={() => done(false)}><p>{a.text}</p><footer><button onClick={() => done(false)}>Cancel</button><button class={/^(Delete|Remove|Leave)/.test(a.action) ? 'main bad' : 'main'} onClick={() => done(true)}>{a.action}</button></footer></Modal>;
 }
 export const Field = ({ label, hint, children }) => <label class="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
-export const Tabs = ({ value, onChange, items, label }) => <div class="tabs" role="tablist" aria-label={label}>{items.filter(Boolean).map(([id, name, off]) => <button role="tab" key={id} aria-selected={value === id} disabled={off} onClick={() => onChange(id)}>{name}</button>)}</div>;
+export const Tabs = ({ value, onChange, items, label }) => <div class="tabs" role="tablist" aria-label={label}>{items.filter(Boolean).map(([id, name, off]) => <button type="button" role="tab" key={id} aria-selected={value === id} disabled={off} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Choice = ({ value, onChange, items, label }) => <div class="choice" role="group" aria-label={label}>{items.map(([id, name]) => <button type="button" key={id} aria-pressed={value === id} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Empty = ({ title, children }) => <div class="empty"><h3>{title}</h3>{children}</div>;
 export const Art = ({ src, title }) => src ? <img class="art" src={src} alt="" loading="lazy" /> : <span class="art" aria-hidden="true">{(title || '?')[0]}</span>;
@@ -90,5 +116,11 @@ export function useAction(handlers) {
 }
 export function useTick(target, events) { const [, set] = useState(0); const f = useCallback(() => set(n => n + 1), []); useEffect(() => { events.forEach(e => target.addEventListener(e, f)); return () => events.forEach(e => target.removeEventListener(e, f)); }, []); }
 export const rating = s => { const v = Object.values(s.ratings || {}); return { n: v.length, avg: v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0 }; };
-export const needUser = () => { if (user.get()) return true; go('/signin'); return false; };
+export const panel = store(null); // which app-wide window is open: 'signin', 'settings' or 'midi'
+export const needUser = () => { if (user.get()) return true; panel.set('signin'); return false; };
+export const words = s => s.trim().split(/\s+/).filter(Boolean).length;
+export async function share(title, text) { try { if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ title, text }); await navigator.clipboard.writeText(text); toast('Copied. Paste it into Messenger or anywhere else.'); } catch (e) { if (e.name !== 'AbortError') toast('Copying was blocked by the browser.', true); } }
+// Small on-device file store, for songs on their way to being split and for camera takes.
+const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 1); r.onupgradeneeded = () => { r.result.createObjectStore('takes', { keyPath: 'id' }); r.result.createObjectStore('jobs', { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+export async function files(kind, f, write) { const d = await idb(); try { return await new Promise((ok, no) => { const t = d.transaction(kind, write ? 'readwrite' : 'readonly'), q = f(t.objectStore(kind)); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error || new Error('This device is out of storage space.')); }); } finally { d.close(); } }
 export const recent = { get: () => JSON.parse(localStorage.getItem('livingbread:recent') || '[]'), add(s) { localStorage.setItem('livingbread:recent', JSON.stringify([{ id: s.id, title: s.title, artist: s.artist || '', artwork: s.artwork || '', key: s.key || '' }, ...recent.get().filter(x => x.id !== s.id)].slice(0, 6))); }, drop(id) { localStorage.setItem('livingbread:recent', JSON.stringify(recent.get().filter(x => x.id !== id))); } };

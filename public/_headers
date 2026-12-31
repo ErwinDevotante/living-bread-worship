@@ -4,8 +4,12 @@
   Cross-Origin-Embedder-Policy: require-corp
 /splitter.js
   Cross-Origin-Embedder-Policy: require-corp
+/detector.js
+  Cross-Origin-Embedder-Policy: require-corp
 /ort/*
   Cross-Origin-Embedder-Policy: require-corp
+  Cache-Control: public, max-age=31536000
+/listen/*
   Cache-Control: public, max-age=31536000
 /model/*
   Cache-Control: public, max-age=31536000
