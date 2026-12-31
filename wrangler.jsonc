@@ -9,8 +9,8 @@
   "kv_namespaces": [{ "binding": "AUDIO" }],
   "vars": {
     // From Firebase: Project settings, Your apps, Web app. These values are public by design.
-    "FIREBASE_CONFIG": { "apiKey": "", "authDomain": "", "projectId": "", "appId": "" },
+    "FIREBASE_CONFIG": { "apiKey": "AIzaSyB_CYuWOErKsQ6TcCQM-2YjY0zHkXZrZZo", "authDomain": "livingbreadmusic.firebaseapp.com", "projectId": "livingbreadmusic", "appId": "1:612126442397:web:b481f0985a6ce2c14de574" },
     // People who may share backing tracks with the band. Comma separated, verified emails only.
-    "ALLOWED_EMAILS": ""
+    "ALLOWED_EMAILS": "christianerwinnuque@gmail.com"
   }
 }
