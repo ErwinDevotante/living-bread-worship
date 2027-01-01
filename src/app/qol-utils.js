@@ -181,8 +181,15 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 export const APP_CHANGELOG = [
+  ['v1.9.0', 'Tech Booth, OBS lower-third, Phone QR remote, XML Bible & stage whispers', [
+    'Added dedicated Tech Booth console (/booth), zero-UI fullscreen projector display (/show), transparent OBS lower-third overlay (/obs), and PIN-protected Phone QR remote (/remote)',
+    'Added offline-first local syncing, desktop app install support with automatic second-screen detection, PDF slide playback, countdown timers, announcements, and PowerPoint handoff cues',
+    'Added bilingual Tagalog/English stacked lyrics, auto-split long Bible verses for OBS lower-thirds, and quick-type Bible lookup (e.g. Juan 3:16 + Enter) with XML-only Bible importer',
+    'Added silent booth-to-stage whisper banners for live cues without disturbing the congregation',
+    'Finished global church library sync cleanup for backing-track updates and added the current version number beside Changelog in the footer',
+  ]],
   ['v1.8.0', 'Global church library, topic icons, Team hub & rich chat overhaul', [
     'Added 16 topic-matched illustrated pastel SVG song thumbnails (cross, light, water, crown, fire, dove, heart, bread, mountain, shield, star, path, anchor, olive, word, song) with Topic filter',
     'Unified Songs and Setlists into one shared church library where everyone can view and add, while owners, Leaders, and Super Admins edit or delete',

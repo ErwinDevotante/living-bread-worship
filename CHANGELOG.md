@@ -5,6 +5,18 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [1.9.0] - 2027-01-01
+### Added & Fixed
+- Added dedicated **Tech Booth** console (`/booth`), zero-UI fullscreen **Projector** (`/show`), transparent **OBS lower-third** overlay (`/obs`), and PIN-protected **Phone QR remote** (`/remote`) with offline-first local sync and SSE/Firestore live cues.
+- Added desktop multi-screen detection, PDF slide playback, countdown timers, announcements, and PowerPoint handoff cues.
+- Added quick-type Bible bar (`Juan 3:16` + Enter), auto-split long verses for OBS lower-thirds, bilingual Tagalog/English stacked lyrics, and **XML-only** Bible importer.
+- Added **silent booth-to-stage whisper** banners across `/perform` and `/booth`.
+- Finished global church library sync cleanup for backing tracks and added the current version badge beside **Changelog** in the `made by Tulpho🤖` footer.
+
+## [1.8.0] - 2027-01-01
+### Added & Fixed
+- Unified Songs and Setlists into one shared church library with 16 topic-matched SVG song thumbnails, Smart Title Case, and **Team** hub (`/team`) with rich chat, reactions, polls, and mentions.
+
 ## [1.7.5] - 2027-01-02
 ### Added & Fixed
 - Marks browser tabs inactive on `pagehide` / `beforeunload` so closed desktop sessions clear immediately instead of lingering for 10 minutes.

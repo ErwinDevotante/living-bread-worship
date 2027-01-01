@@ -14,6 +14,7 @@ import { Finder } from './extras.jsx';
 import { BoothPage } from './booth.jsx';
 import { ObsPage, ProjectorPage, RemotePage } from './booth-display.jsx';
 import { ChangelogModal } from './qol.jsx';
+import { APP_VERSION } from './qol-utils.js';
 import { openPins, refreshPins } from './pins.js';
 import { ensureMainTeam, syncDirectory } from './data.js';
 
@@ -95,7 +96,7 @@ function App() {
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
-    {!focus && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button></footer>}
+    {!focus && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button><span aria-hidden="true">·</span><span>v{APP_VERSION}</span></footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}{win === 'changelog' && <ChangelogModal onClose={shut} />}
     {(needOnboard || editProf) && <ProfileSetup profile={profile} editing={editProf} onDone={() => { setOnboardDismiss(true); profileModal.set(false); }} />}
     <SessionWatcher /><OtherDevicesPrompt /><Confirm /><Toasts /></>;
