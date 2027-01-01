@@ -19,7 +19,7 @@ export function micOpen(on) { audio.mic = on; if (navigator.audioSession) try { 
 async function bytes(key) {
   const url = audioUrl(key);
   const hit = 'caches' in self && await caches.match(url).catch(() => null);
-  if (!hit && key.startsWith('device:')) throw new Error('This track is stored on another device. Split it again here, or share it with the band from that device.');
+  if (!hit && key.startsWith('device:')) throw new Error('This track is stored on another device. Split it again here, or share it with the team from that device.');
   const r = hit || await fetch(url);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Couldn\'t load the audio.');
   return r.arrayBuffer();
@@ -165,7 +165,7 @@ class Engine extends EventTarget {
   fadeOut(sec = 4) {
     if (!this.playing || !this.out) { this.pause(); return; }
     const c = audio(), dur = Math.max(0.5, Math.min(10, Number(sec) || 4));
-    clearInterval(this.#fader);
+    clearTimeout(this.#fader);
     this.out.gain.cancelScheduledValues(c.currentTime);
     this.out.gain.setValueAtTime(Math.max(0.0001, this.out.gain.value), c.currentTime);
     this.out.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);

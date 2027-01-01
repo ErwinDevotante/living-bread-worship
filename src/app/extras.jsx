@@ -8,6 +8,8 @@ import { audioSize, pin, pinning, pins, unpin, useSet, useSets } from './pins.js
 import { db, isLocal } from './store.js';
 import { size } from './track.jsx';
 import { pad } from './audio/pad.js';
+import { ScriptureSlideModal } from './qol.jsx';
+import { TEAM_ID } from './worship-utils.js';
 import { Art, Choice, Empty, Icon, IconBtn, Link, Loading, Modal, attempt, go, panel, prefs, setPref, toast, useDoc, useList, useNet, user } from './ui.jsx';
 
 /* ---------- the sky behind the next service ---------- */
@@ -63,9 +65,10 @@ export function Verse() { const d = new Date(), n = Math.floor(Date.UTC(d.getFul
 
 /* ---------- first steps for someone new ---------- */
 export function FirstSteps({ songs, sets, onPlan, onAdd }) {
-  const u = user.use(), teams = useList(isLocal ? null : 'teams', { where: [['memberIds', 'array-contains', u.uid]] }), [gone, setGone] = useState(() => !!localStorage.getItem('livingbread:started'));
-  if (gone || !songs || !sets || (!isLocal && !teams)) return null;
-  const steps = [['Add your first song', songs.length > 0, onAdd], ['Plan a service', sets.length > 0, onPlan], !isLocal && ['Invite the band', teams.length > 0, () => go('/band')]].filter(Boolean), done = steps.filter(s => s[1]).length;
+  const team = useDoc(isLocal ? null : 'teams/' + TEAM_ID), [gone, setGone] = useState(() => !!localStorage.getItem('livingbread:started'));
+  if (gone || !songs || !sets || (!isLocal && team === undefined)) return null;
+  const hasMembers = (team?.memberIds?.length || 0) > 1;
+  const steps = [['Add your first song', songs.length > 0, onAdd], ['Plan a service', sets.length > 0, onPlan], !isLocal && ['Invite the team', hasMembers, () => go('/team/members')]].filter(Boolean), done = steps.filter(s => s[1]).length;
   if (done === steps.length) return null;
   return <section class="steps"><div class="titlebar"><h2>Get started</h2><button class="plain" onClick={() => { localStorage.setItem('livingbread:started', 1); setGone(true); }}>Hide</button></div><ol>{steps.map(([t, ok, f]) => <li key={t} class={ok ? 'ok' : ''}><button onClick={f} disabled={ok}><i>{ok && <Icon n="check" />}</i>{t}</button></li>)}</ol></section>;
 }
@@ -122,7 +125,7 @@ export function SaveOffline({ set, tracks, onClose }) {
 
 /* ---------- find anything ---------- */
 export function Finder({ onClose, onAdd }) {
-  const u = user.use(), [q, setQ] = useState(''), [i, setI] = useState(0), songs = useList(u && 'songs', { where: [['ownerId', '==', u?.uid]] }), sets = useSets();
+  const u = user.use(), [q, setQ] = useState(''), [i, setI] = useState(0), songs = useList(u && 'songs', { order: ['updatedAt', 'desc'], limit: 400 }), sets = useSets();
   const flat = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), hit = (...f) => flat(q).split(/\s+/).every(w => f.some(x => flat(x).includes(w)));
   const pages = [
     ['Toggle drone pad', 'pad', () => { if (pad.on) pad.stop(); else pad.play(pad.root ?? 0); toast(pad.on ? 'Drone pad on' : 'Drone pad off'); }, 'Command'],
@@ -130,7 +133,7 @@ export function Finder({ onClose, onAdd }) {
     ['Add a new song', 'plus', () => onAdd?.(''), 'Command'],
     ['Tuner and metronome', 'tune', () => panel.set('tools'), 'Tool'],
     ['Preferences', 'gear', () => panel.set('settings'), 'Settings'],
-    ['Team & messages', 'users', () => go('/band'), 'Page'],
+    ['Team & messages', 'users', () => go('/team'), 'Page'],
     ['All setlists', 'list', () => go('/setlists'), 'Page'],
   ];
   // Words from inside a song count too, so a line you remember is enough.
@@ -146,7 +149,7 @@ const months = n => { const d = new Date(); d.setMonth(d.getMonth() - n); return
 export function Insights({ sets, songs, onClose }) {
   const [span, setSpan] = useState(6), past = (sets || []).filter(s => s.date && s.date <= today() && s.date >= months(span)), count = {}, keys = {}, leaders = {};
   for (const s of past) for (const i of s.items || []) { const k = i.songId || i.title; (count[k] ??= { title: i.title, id: i.songId, n: 0 }).n++; if (i.key) keys[i.key] = (keys[i.key] || 0) + 1; if (i.leads) leaders[i.leads] = (leaders[i.leads] || 0) + 1; }
-  const top = Object.values(count).sort((a, b) => b.n - a.n).slice(0, 8), rest = (songs || []).filter(s => !count[s.id] && s.chart?.trim()).slice(0, 6), Bars = ({ l }) => { const most = Math.max(...l.map(x => x[1])); return <ul class="bars">{l.map(([t, n, id]) => <li key={t}><span>{id ? <Link to={'/songs/' + id} onClick={e => { e.preventDefault(); onClose(); go('/songs/' + id); }}>{t}</Link> : t}</span><i style={{ width: `${(n / most) * 100}%` }} /><b>{n}</b></li>)}</ul>; }, by = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const top = Object.values(count).sort((a, b) => b.n - a.n).slice(0, 8), rest = (songs || []).filter(s => !count[s.id] && s.chart?.trim()).slice(0, 6), Bars = ({ l }) => { const most = Math.max(1, ...l.map(x => x[1])); return <ul class="bars">{l.map(([t, n, id]) => <li key={t}><span>{id ? <Link to={'/songs/' + id} onClick={e => { e.preventDefault(); onClose(); go('/songs/' + id); }}>{t}</Link> : t}</span><i style={{ width: `${(n / most) * 100}%` }} /><b>{n}</b></li>)}</ul>; }, by = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 6);
   return <Modal title="What we sing" onClose={onClose} wide><Choice label="Time" value={span} onChange={setSpan} items={[[3, '3 months'], [6, '6 months'], [12, 'A year']]} />
     {past.length ? <><p>{past.length} service{past.length === 1 ? '' : 's'}, {Object.keys(count).length} different songs.</p><section class="col"><h3>Sung most</h3><Bars l={top.map(x => [x.title, x.n, x.id])} /></section><div class="grid2"><section class="col"><h3>Keys</h3><Bars l={by(keys)} /></section>{Object.keys(leaders).length > 0 && <section class="col"><h3>Who leads</h3><Bars l={by(leaders)} /></section>}</div>{rest.length > 0 && <section class="col"><h3>Worth bringing back</h3><p class="quiet">In your songs, but not sung in this time.</p><div class="chips wrapchips">{rest.map(s => <button key={s.id} onClick={() => { onClose(); go('/songs/' + s.id); }}>{s.title}</button>)}</div></section>}</> : <p>No services with songs in this time yet. This fills in by itself from your setlists.</p>}</Modal>;
 }
@@ -173,24 +176,34 @@ export function toCalendar(set) {
 /* ---------- words on the big screen ---------- */
 const BACKS = [['night', 'Night'], ['dawn', 'Morning'], ['wood', 'Stage'], ['black', 'Black'], ['green', 'Green screen']];
 export function Show({ id, itemId }) {
-  const { set, copy } = useSet(id), p = prefs.use(), u = user.use(), inside = !!set?.members?.[u?.uid], live = useDoc(inside && !copy ? 'live/' + id : null), items = set?.items || [], it = items.find(x => x.id === itemId) || items[0];
-  const list = useMemo(() => (it ? [{ title: it.title, lines: [] }, ...slides(arrange(M.parseChart(it.chart), it.order))] : []), [it?.id, it?.chart, it?.order]), [n, setN] = useState(0), [blank, setBlank] = useState(false), [clearText, setClearText] = useState(false), [stageMode, setStageMode] = useState(false), [scripture, setScripture] = useState(null), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [busy, setBusy] = useState(true), rest = useRef();
+  const { set, copy } = useSet(id), p = prefs.use(), u = user.use(), inside = !!u, live = useDoc(inside && !copy ? 'live/' + id : null), items = set?.items || [], it = items.find(x => x.id === itemId) || items[0];
+  const list = useMemo(() => (it ? [{ title: it.title, lines: [] }, ...slides(arrange(M.parseChart(it.chart), it.order))] : []), [it?.id, it?.chart, it?.order]), [n, setN] = useState(0), [blank, setBlank] = useState(false), [clearText, setClearText] = useState(false), [stageMode, setStageMode] = useState(false), [scripture, setScripture] = useState(null), [scrOpen, setScrOpen] = useState(false), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [busy, setBusy] = useState(true), rest = useRef();
   useEffect(() => { const t = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 15000); return () => clearInterval(t); }, []);
   const on = live?.active && Date.now() - live.stamp < 6 * 3600e3, at = Math.min(n, list.length - 1), s = list[at], where = items.indexOf(it);
-  const song = (d, end) => { setScripture(null);  const x = items[where + d]; if (x) { go(`/show/${id}/${x.id}`, true); setN(end ? 999 : 0); } }, step = d => { setBlank(false); setClearText(false); setScripture(null); if (at + d < 0) song(-1, true); else if (at + d >= list.length) song(1); else setN(at + d); };
-  // While someone leads the band, the screen follows them.
+  const song = (d, end) => { setScripture(null); const x = items[where + d]; if (x) { go(`/show/${id}/${x.id}`, true); setN(end ? 999 : 0); } }, step = d => { setBlank(false); setClearText(false); setScripture(null); if (at + d < 0) song(-1, true); else if (at + d >= list.length) song(1); else setN(at + d); };
+  // While someone leads the team, the screen follows them.
   useEffect(() => { if (!on || !items.some(x => x.id === live.itemId)) return; if (live.itemId !== it?.id) return go(`/show/${id}/${live.itemId}`, true); const l = live.line, all = list.map((x, i) => [x, i]).filter(([x]) => x.s === live.section), hit = l && l.s === live.section ? all.findLast(([x]) => x.from <= l.l) : all[0]; if (hit) { setN(hit[1]); setBlank(false); } }, [on, live?.itemId, live?.section, live?.line?.l, it?.id, list]);
   const wake = () => { setBusy(true); clearTimeout(rest.current); rest.current = setTimeout(() => setBusy(false), 2600); };
   useEffect(() => { wake(); let l; const f = () => document.visibilityState === 'visible' && navigator.wakeLock?.request('screen').then(x => { l = x; }).catch(() => {}); f(); document.addEventListener('visibilitychange', f); return () => { clearTimeout(rest.current); l?.release().catch(() => {}); document.removeEventListener('visibilitychange', f); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }; }, []);
-  const keys = useRef(); keys.current = e => { if (e.target.closest?.('select,input')) return; const d = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.key]; if (d) { e.preventDefault(); e.stopImmediatePropagation(); step(d); } else if (e.key === 'b' || e.key === 'B') { setBlank(x => !x); setScripture(null); } else if (e.key === 'c' || e.key === 'C') { setClearText(x => !x); setScripture(null); } else if (e.key === 'm' || e.key === 'M') setStageMode(x => !x); };
+  const keys = useRef(); keys.current = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || scrOpen) return;
+    if (e.target.closest?.('select,input,textarea,[contenteditable]')) return;
+    const d = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.key];
+    if (d) { e.preventDefault(); e.stopImmediatePropagation(); step(d); }
+    else if (e.key === 'b' || e.key === 'B') { setBlank(x => !x); setScripture(null); }
+    else if (e.key === 'c' || e.key === 'C') { setClearText(x => !x); setScripture(null); }
+    else if (e.key === 'm' || e.key === 'M') setStageMode(x => !x);
+  };
   useEffect(() => { const f = e => keys.current(e); addEventListener('keydown', f, true); return () => removeEventListener('keydown', f, true); }, []);
   if (set === undefined) return <Loading />; if (!it) return <Empty title="There are no songs to show"><button onClick={() => go('/setlists/' + id)}>Back to the setlist</button></Empty>;
-  return <div class={`show ${p.showBack}${busy ? '' : ' still'}`} onPointerMove={wake} onPointerDown={wake} onClick={e => { if (!e.target.closest('.showbar')) step(e.clientX < innerWidth * 0.3 ? -1 : 1); }}>
+  return <div class={`show ${p.showBack}${busy ? '' : ' still'}`} onPointerMove={wake} onPointerDown={wake} onClick={e => { if (!e.target.closest('.showbar,dialog')) step(e.clientX < innerWidth * 0.3 ? -1 : 1); }}>
     <div class={`words fade-slide${stageMode ? ' stage-mon' : ''}`} key={scripture ? 'scr' + scripture.ref : it.id + at} style={{ '--big': p.showSize }} aria-live="polite">
       {stageMode && <div class="mon-top"><span>{it.title}{it.key ? ` · ${it.key}` : ''}{it.bpm ? ` · ${it.bpm} BPM` : ''}</span><span>{clock}</span></div>}
       {!blank && !clearText && (scripture ? <><p>{scripture.text}</p><small class="scr-ref">{scripture.ref}</small></> : (s.lines.length ? s.lines.map((l, i) => <p key={i}>{l}</p>) : <h1>{s.title}</h1>))}
       {stageMode && !blank && !scripture && list[at + 1]?.lines?.length > 0 && <div class="mon-next"><small>NEXT</small><p>{list[at + 1].lines[0]}</p></div>}
     </div>
     <div class="showbar"><IconBtn n="x" label="Close the words" onClick={() => go('/setlists/' + id)} /><select aria-label="Song" value={it.id} onChange={e => { go(`/show/${id}/${e.target.value}`, true); setN(0); }}>{items.map((x, i) => <option value={x.id}>{i + 1}. {x.title}</option>)}</select><span class="spot">{s.name || 'Title'}, {at + 1} of {list.length}</span>{on && <b class="livedot">Following {live.name}</b>}
-      <span class="grow" /><IconBtn n="back" label="Back" onClick={() => step(-1)} /><IconBtn n="next" label="Forward" onClick={() => step(1)} /><button aria-pressed={stageMode} title="Stage monitor (M)" onClick={() => setStageMode(!stageMode)}>Stage</button><button aria-pressed={clearText} title="Clear text (C)" onClick={() => setClearText(!clearText)}>Clear</button><button aria-pressed={blank} title="Black screen (B)" onClick={() => setBlank(!blank)}>Black</button><button title="Insert scripture slide" onClick={() => { const ref = prompt('Scripture reference (e.g. Psalm 100:1-2)'); if (!ref) return; const text = prompt('Verse text'); if (text) { setScripture({ ref, text }); setBlank(false); setClearText(false); } }}>Verse</button><select aria-label="Background" value={p.showBack} onChange={e => setPref({ showBack: e.target.value })}>{BACKS.map(([k, t]) => <option value={k}>{t}</option>)}</select><IconBtn n="minus" label="Smaller words" onClick={() => setPref({ showSize: Math.max(0.5, +(p.showSize - 0.1).toFixed(1)) })} /><IconBtn n="plus" label="Bigger words" onClick={() => setPref({ showSize: Math.min(1.8, +(p.showSize + 0.1).toFixed(1)) })} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div></div>;
+      <span class="grow" /><IconBtn n="back" label="Back" onClick={() => step(-1)} /><IconBtn n="next" label="Forward" onClick={() => step(1)} /><button aria-pressed={stageMode} title="Stage monitor (M)" onClick={() => setStageMode(!stageMode)}>Stage</button><button aria-pressed={clearText} title="Clear text (C)" onClick={() => setClearText(!clearText)}>Clear</button><button aria-pressed={blank} title="Black screen (B)" onClick={() => setBlank(!blank)}>Black</button><button title="Insert scripture slide" onClick={() => setScrOpen(true)}>Verse</button><select aria-label="Background" value={p.showBack} onChange={e => setPref({ showBack: e.target.value })}>{BACKS.map(([k, t]) => <option value={k}>{t}</option>)}</select><IconBtn n="minus" label="Smaller words" onClick={() => setPref({ showSize: Math.max(0.5, +(p.showSize - 0.1).toFixed(1)) })} /><IconBtn n="plus" label="Bigger words" onClick={() => setPref({ showSize: Math.min(1.8, +(p.showSize + 0.1).toFixed(1)) })} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
+    {scrOpen && <ScriptureSlideModal onClose={() => setScrOpen(false)} onInsert={v => { if (v.text) { setScripture(v); setBlank(false); setClearText(false); } }} />}
+  </div>;
 }

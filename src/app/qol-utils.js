@@ -1,4 +1,5 @@
 // Pure quality-of-life helpers (no DOM/Preact deps so they can be unit-tested cleanly).
+import { topicDataUrl } from './worship-utils.js';
 
 export const MOOD_TAGS = ['Fast Praise', 'Slow Worship', 'Altar', 'Opening', 'Offering', 'Tagalog', 'English'];
 export const CUE_TAGS = ['Soft', 'All In', 'Drop Drums', 'Harmony', '2×'];
@@ -20,7 +21,7 @@ export function rootOf(k) {
   return m ? NOTE_SEMI[m[1]] ?? null : null;
 }
 
-export function formatSetlistChat(set, origin = 'https://livingbreadmusic.tulpho.workers.dev') {
+export function formatSetlistChat(set, origin = (globalThis.location?.origin || '')) {
   const items = set?.items || [];
   const lines = [
     `*${set?.title || 'Worship Setlist'}*`,
@@ -93,7 +94,11 @@ export function vocalComfortBadge(semi = 0) {
   return `${s} lower / relaxed`;
 }
 
-export function restedSongs(songs = [], sets = [], days = 90, todayStr = new Date().toISOString().slice(0, 10)) {
+function localTodayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+export function restedSongs(songs = [], sets = [], days = 90, todayStr = localTodayStr()) {
   const last = {};
   for (const st of sets) {
     if (!st.date || st.date > todayStr) continue;
@@ -104,7 +109,7 @@ export function restedSongs(songs = [], sets = [], days = 90, todayStr = new Dat
   }
   const cutoff = new Date(todayStr + 'T12:00');
   cutoff.setDate(cutoff.getDate() - days);
-  const cutStr = cutoff.toISOString().slice(0, 10);
+  const cutStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
   return songs
     .filter(s => !last[s.id] || last[s.id] < cutStr)
     .map(s => ({ song: s, lastSung: last[s.id] || null }))
@@ -134,7 +139,7 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'extraChordSites',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'extraChordSites',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];
@@ -155,39 +160,9 @@ export function buildChordSiteSearch(domain, term) {
   return [label.charAt(0).toUpperCase() + label.slice(1), `https://www.google.com/search?q=${encodeURIComponent(`site:${clean} ${term} chords`)}`];
 }
 
-// Deterministic minimalist pastel SVG thumbnail matching the app's built-in Cover style.
-export function generateMinimalThumb(title = 'Song', tags = [], genre = '') {
-  const palettes = [
-    ['#d5e8f2', '#8fc1dc', '#ffe59a'],
-    ['#ffe9ad', '#f5c98f', '#ffffff'],
-    ['#f9d5d6', '#eda7ae', '#ffe59a'],
-    ['#d6e9d3', '#9ecb9f', '#ffffff'],
-    ['#e2daf1', '#b9a6df', '#ffe59a'],
-    ['#f5dcc2', '#dba878', '#ffffff'],
-  ];
-  const seed = [...String(title || '?')].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7);
-  const hint = `${(tags || []).join(' ')} ${genre || ''}`.toLowerCase();
-  const [bg, a, b] = palettes[seed % palettes.length];
-  let motif = seed % 5;
-  if (/altar|prayer|slow|soak|communion/.test(hint)) motif = 0; // soft sunrise hill
-  else if (/fast|praise|upbeat|joy|opening/.test(hint)) motif = 1; // concentric arcs
-  else if (/hymn|cross|offering/.test(hint)) motif = 2; // wooden slat rhythm
-  const x = 14 + ((seed >>> 4) % 20);
-  let shapes = '';
-  if (motif === 0) {
-    shapes = `<circle cx="${x}" cy="16" r="8" fill="${b}"/><path d="M0 34q12-10 24 0t24 0v14H0z" fill="${a}"/>`;
-  } else if (motif === 1) {
-    shapes = [0, 1, 2, 3].map(i => `<circle cx="${x}" cy="48" r="${38 - i * 8}" fill="${i % 2 ? b : a}" opacity=".78"/>`).join('');
-  } else if (motif === 2) {
-    shapes = [0, 1, 2, 3, 4].map(i => `<rect x="${6 + i * 8}" y="${14 + ((seed >>> (i * 2)) % 14)}" width="5" height="36" rx="2.5" fill="${i % 2 ? b : a}"/>`).join('')
-      + `<rect x="22" y="10" width="4" height="28" rx="1" fill="#ffffff" opacity=".88"/><rect x="15" y="18" width="18" height="4" rx="1" fill="#ffffff" opacity=".88"/>`;
-  } else if (motif === 3) {
-    shapes = `<path d="M-4 40L${x} 12 52 44v8H-4z" fill="${a}"/><circle cx="36" cy="13" r="5" fill="${b}"/>`;
-  } else {
-    shapes = `<path d="M0 48A34 34 0 0134 14h14v34z" fill="${a}"/><path d="M14 48a24 24 0 0124-24h10v24z" fill="${b}"/>`;
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="${bg}"/>${shapes}</svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+// Topic-matched illustrated pastel SVG thumbnail matching the app's worship emblem system.
+export function generateMinimalThumb(title = 'Song', tags = [], genre = '', chart = '') {
+  return topicDataUrl({ title, tags, genre, chart });
 }
 
 
@@ -206,8 +181,16 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '1.7.5';
+export const APP_VERSION = '1.8.0';
 export const APP_CHANGELOG = [
+  ['v1.8.0', 'Global church library, topic icons, Team hub & rich chat overhaul', [
+    'Added 16 topic-matched illustrated pastel SVG song thumbnails (cross, light, water, crown, fire, dove, heart, bread, mountain, shield, star, path, anchor, olive, word, song) with Topic filter',
+    'Unified Songs and Setlists into one shared church library where everyone can view and add, while owners, Leaders, and Super Admins edit or delete',
+    'Added Smart Title Case auto-formatting keeping sacred words & acronyms (I Am, Lord, God, Jesus, CCLI, BPM), with Keep as typed undo and bulk Fix CAPS cleanup',
+    'Added year to setlist date badges, role emojis beside member names, away-date conflict badges, previous-key hints, and toggleable "Last sung" caption',
+    'Renamed Band to Team with one canonical Living Bread Worship Team hub, numeric unread counter, emoji reactions, replies, pinned announcements, quick polls, @mentions, inline message editing, typing indicators, search/filters, and shared song/setlist cards',
+    'Fixed duplicate pinch-to-zoom, wired Collapse Repeats, moved Voice Memos to IndexedDB, added /show Scripture slide dialog, live stage cues, Duplicate Finder setlist remapping, Admin Feedback Inbox, and full songs + setlists backup export',
+  ]],
   ['v1.7.5', 'Session polish, full HEX songs + setlists backup import & Add Song hotfix', [
     'Marks browser tabs inactive on pagehide/beforeunload so closed laptop sessions clear immediately',
     'Suppresses the Signed in on another device modal during /perform and /show (stage mode)',

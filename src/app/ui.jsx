@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { auth, db, net } from './store.js';
+import { TOPIC_MAP, detectTopic, roleEmoji, roleLabel, topicInnerSvg } from './worship-utils.js';
 
 /* ---------- routing ---------- */
 const routes = new Set();
@@ -16,7 +17,7 @@ export function store(initial) {
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
 const isPhone = matchMedia('(max-width: 760px)').matches;
-const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, extraChordSites: '' };
+const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, extraChordSites: '' };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() {
@@ -123,16 +124,29 @@ export const Field = ({ label, hint, children }) => <label class="field"><span>{
 export const Tabs = ({ value, onChange, items, label }) => <div class="tabs" role="tablist" aria-label={label}>{items.filter(Boolean).map(([id, name, off]) => <button type="button" role="tab" key={id} aria-selected={value === id} disabled={off} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Choice = ({ value, onChange, items, label }) => <div class="choice" role="group" aria-label={label}>{items.map(([id, name]) => <button type="button" key={id} aria-pressed={value === id} onClick={() => onChange(id)}>{name}</button>)}</div>;
 export const Empty = ({ title, children }) => <div class="empty"><h3>{title}</h3>{children}</div>;
-// Songs without a picture get their own little cover, drawn from the title so it's always the same.
+// Songs without a custom photo get a topic-matched illustrated emblem (cross, light, water, crown, etc.).
 const INKS = [['#d5e8f2', '#8fc1dc', '#ffe59a'], ['#ffe9ad', '#f5c98f', '#fff'], ['#f9d5d6', '#eda7ae', '#ffe59a'], ['#d6e9d3', '#9ecb9f', '#fff'], ['#e2daf1', '#b9a6df', '#ffe59a'], ['#f5dcc2', '#dba878', '#fff']];
 const seedOf = s => [...(s || '?')].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7);
-function Cover({ title }) {
-  const n = seedOf(title), [bg, a, b] = INKS[n % 6], k = (n >>> 3) % 5, x = 12 + (n >>> 6) % 24, y = 10 + (n >>> 9) % 12;
-  return <svg class="art" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" fill={bg} />
-    {k === 0 ? <><circle cx={x} cy={y + 6} r="9" fill={b} /><path d={`M0 34q12-${8 + y / 2} 24 0t24 0v14H0z`} fill={a} /></> : k === 1 ? [0, 1, 2, 3].map(i => <circle key={i} cx={x} cy="48" r={40 - i * 9} fill={i % 2 ? b : a} opacity=".75" />) : k === 2 ? [0, 1, 2, 3, 4].map(i => <rect key={i} x={5 + i * 8} y={14 + ((n >>> (i * 3)) % 16)} width="5" height="40" rx="2.5" fill={i % 2 ? b : a} />) : k === 3 ? <><path d={`M-4 40L${x} 12 54 44v8H-4z`} fill={a} /><circle cx="37" cy="12" r="5" fill={b} /></> : <><path d="M0 48A34 34 0 0134 14h14v34z" fill={a} /><path d="M14 48a24 24 0 0124-24h10v24z" fill={b} /></>}</svg>;
+function Cover({ song, title }) {
+  const topic = detectTopic(song || { title });
+  const meta = TOPIC_MAP[topic] || TOPIC_MAP.song;
+  const [bg] = meta.palette;
+  return <svg class="art topic-art" viewBox="0 0 48 48" role="img" aria-label={meta.label} title={meta.label} dangerouslySetInnerHTML={{ __html: `<rect width="48" height="48" fill="${bg}"/>${topicInnerSvg(topic, meta.palette)}` }} />;
 }
-export const Art = ({ src, title }) => src ? <img class="art" src={src} alt="" loading="lazy" /> : <Cover title={title} />;
-export const Face = ({ name }) => <span class="art face" aria-hidden="true" style={{ background: INKS[seedOf(name) % 6][0] }}>{(name || '?')[0].toUpperCase()}</span>;
+export const Art = ({ src, title, song }) => {
+  const isCustomHttp = src && /^https?:\/\//i.test(src);
+  return isCustomHttp ? <img class="art" src={src} alt="" loading="lazy" /> : <Cover song={song} title={title || song?.title} />;
+};
+export const Face = ({ name, role, role2 }) => {
+  const em = roleEmoji(role);
+  const label = [role && roleLabel(role), role2 && roleLabel(role2)].filter(Boolean).join(' · ');
+  return <span class="art face" aria-hidden="true" title={label || undefined} style={{ background: INKS[seedOf(name) % 6][0] }}>{em ? <span class="face-emoji">{em}</span> : (name || '?')[0].toUpperCase()}</span>;
+};
+export const MemberName = ({ name, role, role2, showBoth = false }) => {
+  const em = roleEmoji(role, showBoth ? role2 : '');
+  const label = [role && roleLabel(role), showBoth && role2 && roleLabel(role2)].filter(Boolean).join(' · ');
+  return <span class="member-name" title={label || undefined}>{name || 'Member'}{em && <span class="role-em" aria-label={label}> {em}</span>}</span>;
+};
 export function useAction(handlers) {
   const h = useRef(handlers); h.current = handlers;
   useEffect(() => { const f = e => h.current[e.detail]?.(); addEventListener('livingbread:action', f); return () => removeEventListener('livingbread:action', f); }, []);
@@ -143,10 +157,10 @@ export const panel = store(null); // which app-wide window is open: 'signin', 's
 export const needUser = () => { if (user.get()) return true; panel.set('signin'); return false; };
 export const words = s => s.trim().split(/\s+/).filter(Boolean).length;
 export async function share(title, text) { try { if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ title, text }); await navigator.clipboard.writeText(text); toast('Copied. Paste it into Messenger or anywhere else.'); } catch (e) { if (e.name !== 'AbortError') toast('Copying was blocked by the browser.', true); } }
-// Small on-device file store, for songs on their way to being split and for camera takes.
-const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 2); r.onupgradeneeded = () => { for (const n of ['takes', 'jobs', 'sets']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+// Small on-device file store, for songs on their way to being split, camera takes, offline sets, and voice memos.
+const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 3); r.onupgradeneeded = () => { for (const n of ['takes', 'jobs', 'sets', 'memos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 export async function files(kind, f, write) { const d = await idb(); try { return await new Promise((ok, no) => { const t = d.transaction(kind, write ? 'readwrite' : 'readonly'), q = f(t.objectStore(kind)); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error || new Error('This device is out of storage space.')); }); } finally { d.close(); } }
-export const recent = { get: () => JSON.parse(localStorage.getItem('livingbread:recent') || '[]'), add(s) { localStorage.setItem('livingbread:recent', JSON.stringify([{ id: s.id, title: s.title, artist: s.artist || '', artwork: s.artwork || '', key: s.key || '' }, ...recent.get().filter(x => x.id !== s.id)].slice(0, 6))); }, drop(id) { localStorage.setItem('livingbread:recent', JSON.stringify(recent.get().filter(x => x.id !== id))); } };
+export const recent = { get: () => JSON.parse(localStorage.getItem('livingbread:recent') || '[]'), add(s) { localStorage.setItem('livingbread:recent', JSON.stringify([{ id: s.id, title: s.title, artist: s.artist || '', artwork: s.artwork || '', key: s.key || '', topic: s.topic || detectTopic(s) }, ...recent.get().filter(x => x.id !== s.id)].slice(0, 6))); }, drop(id) { localStorage.setItem('livingbread:recent', JSON.stringify(recent.get().filter(x => x.id !== id))); } };
 
 /* ---------- undo / redo history ---------- */
 export function useHistory(initial) {

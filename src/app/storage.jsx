@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AUDIO_CACHE, offline } from './audio/engine.js';
-import { db } from './store.js';
+import { db, isLocal } from './store.js';
 import { unpinAll } from './pins.js';
 import { size } from './track.jsx';
 import { BandStrip, SlatCross } from './stage-art.jsx';
@@ -52,7 +52,7 @@ async function scanCache(cacheName) {
 export function StoragePage() {
   const u = user.use();
   const tracks = useList(u ? 'tracks' : null, { where: [['ownerId', '==', u?.uid]] });
-  const songs = useList(u ? 'songs' : null, { where: [['ownerId', '==', u?.uid]] });
+  const songs = useList(u ? 'songs' : null, { limit: 400 });
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [cloudUse, setCloudUse] = useState(null);
@@ -100,7 +100,7 @@ export function StoragePage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (u) api('/usage').then(setCloudUse).catch(() => {}); }, [u?.uid]);
+  useEffect(() => { if (u && !isLocal) api('/usage').then(setCloudUse).catch(() => {}); }, [u?.uid]);
 
   // Map track groups to song titles & track IDs
   const byGroup = new Map();
@@ -124,7 +124,7 @@ export function StoragePage() {
     const info = byGroup.get(g.id);
     const title = info?.song?.title || info?.track?.title || 'this track';
     const warn = g.isDevice
-      ? `This removes "${title}" (${size(g.bytes)}) from this device. Because it wasn't shared with the band, this is the only copy.`
+      ? `This removes "${title}" (${size(g.bytes)}) from this device. Because it wasn't shared with the team, this is the only copy.`
       : `Remove the offline copy of "${title}" (${size(g.bytes)}) from this device? You can download it again anytime.`;
     if (!await confirmBox(g.isDevice ? 'Delete device-only track?' : 'Remove offline copy?', warn, g.isDevice ? 'Delete' : 'Remove')) return;
     await offline.drop(g.keys);
@@ -206,7 +206,7 @@ export function StoragePage() {
             </div>
             {cloudUse && (
               <div class="cloud-quota">
-                <small>Band shared storage: {size(cloudUse.used)} of {size(cloudUse.limit)}</small>
+                <small>Team shared storage: {size(cloudUse.used)} of {size(cloudUse.limit)}</small>
                 <progress value={cloudUse.used / Math.max(1, cloudUse.limit)} aria-label="Shared storage used" />
               </div>
             )}

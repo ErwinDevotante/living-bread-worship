@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { auth, db, newId } from './store.js';
+import { auth, db, isLocal, newId } from './store.js';
 import { STEM_ORDER, audio, offline } from './audio/engine.js';
 import { detectTrack } from './detect/run.js';
 import { clock, guessKey, layoutSections, parseChart, semitonesBetween } from './music.js';
 import { Choice, Icon, Loading, Modal, api, files as disk, toast, useDoc, user } from './ui.jsx';
+import { useAppRole } from './data.js';
+import { canManageRecord } from './worship-utils.js';
 
 const ACCEPT = 'audio/*,.mp3,.wav,.m4a,.mp4,.aac,.flac,.ogg';
 const ext = n => n.split('.').pop().toLowerCase();
-export const size = b => (b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB');
+export const size = b => (b <= 0 ? '0 MB' : b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB');
 const guess = n => STEM_ORDER.find(s => n.toLowerCase().includes(s.replace(/s$/, ''))) || 'other';
 const nice = s => (s > 90 ? `About ${Math.round(s / 60)} minutes left` : s > 5 ? `About ${Math.ceil(s / 5) * 5} seconds left` : 'Almost done');
 
@@ -83,7 +85,8 @@ export function TrackModal({ song, onClose }) {
   const [way, setWay] = useState('split'), [file, setFile] = useState(null), [own, setOwn] = useState([]), [share, setShare] = useState(true), [models, setModels] = useState(), [model, setModel] = useState(null), [gpu, setGpu] = useState(null);
   const [err, setErr] = useState(''), [use, setUse] = useState(null), [drag, setDrag] = useState(false), [busy, setBusy] = useState(false), pick = useRef(), phone = matchMedia('(max-width: 760px)').matches;
   useEffect(() => {
-    api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => { setUse({ allowed: false }); setShare(false); });
+    if (isLocal) { setUse({ allowed: false }); setShare(false); }
+    else api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => { setUse({ allowed: false }); setShare(false); });
     (async () => {
       const g = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
       const fetched = await fetch('/model/list.json').then(r => r.json()).catch(() => []);
@@ -125,12 +128,12 @@ export function TrackModal({ song, onClose }) {
             </span>
           </label>;
         })}</fieldset>}
-      {phone && <p class="hint">Phone Lite is selected by default so it stays fast and avoids Safari crashes. For studio-grade AI stems, split on a computer and share with the band.</p>}
+      {phone && <p class="hint">Phone Lite is selected by default so it stays fast and avoids Safari crashes. For studio-grade AI stems, split on a computer and share with the team.</p>}
     </> : <>
       <p>For multitracks you own or parts you split somewhere else. Choose all the files together.</p>
       <input type="file" multiple accept={ACCEPT} aria-label="Part files" onChange={e => setOwn([...e.target.files].map(f => ({ file: f, part: guess(f.name) })))} />
       {own.length > 0 && <ul class="sections">{own.map((s, i) => <li key={s.file.name}><span class="grow">{s.file.name}</span><select value={s.part} aria-label={`Part for ${s.file.name}`} onChange={e => setOwn(l => l.map((x, j) => (j === i ? { ...x, part: e.target.value } : x)))}>{STEM_ORDER.map(n => <option>{n}</option>)}</select></li>)}</ul>}</>}
-    <label class="switch"><input type="checkbox" checked={share} disabled={!use?.allowed} onChange={e => setShare(e.target.checked)} /><span><b>Share with the band</b><small>{!use ? 'Checking the space left' : use.allowed ? `${size(use.limit - use.used)} of free space left. A song this way takes about ${parts * 4} MB.` : 'Your account can\'t share yet, so this stays on your device. Whoever runs the app can add your email.'}</small></span></label>
+    <label class="switch"><input type="checkbox" checked={share} disabled={!use?.allowed} onChange={e => setShare(e.target.checked)} /><span><b>Share with the team</b><small>{!use ? 'Checking the space left' : use.allowed ? `${size(use.limit - use.used)} of free space left. A song this way takes about ${parts * 4} MB.` : 'Your account can\'t share yet, so this stays on your device. Whoever runs the app can add your email.'}</small></span></label>
     {err && <p class="bad" role="alert">{err}</p>}
     <footer><button disabled={busy} onClick={onClose}>Cancel</button><button class="main" disabled={busy || (way === 'split' ? !file || !model : !own.length)} onClick={start}>{way === 'split' ? 'Split the song' : 'Add the parts'}</button></footer>
   </Modal>;
@@ -153,7 +156,7 @@ export function SplitPage({ id }) {
     if (buf.duration > 15 * 60) throw new Error('Songs can be up to 15 minutes long.');
     if (buf.duration < 5) throw new Error('That recording is too short.');
     const ios = isIOS();
-    const targetRate = buf.sampleRate === 44100 || !ios ? 44100 : 44100;
+    const targetRate = 44100;
     let L, R;
     if (buf.sampleRate === targetRate && buf.numberOfChannels >= 2) {
       L = buf.getChannelData(0).slice();
@@ -212,16 +215,18 @@ export function SplitPage({ id }) {
         .catch(e => { console.warn(e); toast('The timing couldn\'t be worked out. You can set it by hand.'); return null; });
       if (stopped.current.signal.aborted) return;
       const duration = found?.duration || (await c.decodeAudioData(await Object.values(files)[0].arrayBuffer())).duration;
-      const name = job.share ? 'Sharing with the band' : 'Saving on this device'; say(name, 0);
+      const name = job.share ? 'Sharing with the team' : 'Saving on this device'; say(name, 0);
       const saved = await keep(files, job.share, at => say(name, at));
       await attach(song, { title: job.file?.name || 'Own parts', bpm: found?.bpm || +song.bpm || 100, offset: found?.offset || 0, beats: found?.beats || null, one: found?.one ?? null, heardKey: found?.heardKey || null, key: key || null, duration, ...saved, state: 'done', by: found?.by || 'none', cues: found?.cues || [], sections: found?.sections.length ? found.sections : layoutSections(chart, duration, found?.offset || 0) }, old);
       await disk('jobs', s => s.delete(id), true).catch(() => {});
       setDone(found?.by || 'none');
     } catch (e) { console.error(e); setErr(e.name === 'QuotaExceededError' ? 'This device is out of storage space. Free some up and try again.' : e.message || 'Something went wrong.'); }
   }
-  const able = song && song.ownerId === u?.uid && (!song.trackId || old !== undefined);
+  const appRole = useAppRole();
+  const canEdit = !!(song && canManageRecord(song, u, appRole));
+  const able = canEdit && (!song.trackId || old !== undefined);
   useEffect(() => { if (able && job && !began.current) { began.current = true; run(); } if (job === null && !began.current && song) location.replace(`/songs/${id}?track`); }, [able, job, song]);
-  if (song === null || (song && song.ownerId !== u?.uid)) return <div class="empty"><h2>Only the person who added this song can add a backing track</h2><button onClick={() => location.replace('/songs')}>Go to songs</button></div>;
+  if (song === null || (song && !canEdit)) return <div class="empty"><h2>Only owners, Leaders, and Super Admins can add a backing track</h2><button onClick={() => location.replace('/songs')}>Go to songs</button></div>;
   if (!song || !stage) return <Loading />;
   const cancel = async () => { stopped.current.abort(); worker.current?.terminate(); await disk('jobs', s => s.delete(id), true).catch(() => {}); setStage(null); setTimeout(leave); };
   return <Modal title={done ? 'Your backing track is ready' : err ? 'That didn\'t work' : song.title} onClose={leave} busy={!done} class="work">

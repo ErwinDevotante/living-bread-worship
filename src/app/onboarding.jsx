@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { auth, db, isLocal } from './store.js';
+import { syncDirectory } from './data.js';
+import { roleEmoji } from './worship-utils.js';
 import { Field, Modal, attempt, setPref, store, toast, user } from './ui.jsx';
 
 export const profileModal = store(false);
@@ -53,6 +55,13 @@ export function ProfileSetup({ profile, editing = false, onDone }) {
         role2: role2 || '',
         updatedAt: Date.now(),
       }, { merge: true });
+      await syncDirectory(u, {
+        name: cleanName,
+        role,
+        role2: role2 || '',
+        appRole: profile?.appRole || 'member',
+        awayDates: Array.isArray(profile?.awayDates) ? profile.awayDates : [],
+      });
       if (role === 'vocals' || role === 'lyrics') {
         setPref({ instrument: 'all' });
       } else {
@@ -81,13 +90,13 @@ export function ProfileSetup({ profile, editing = false, onDone }) {
         <Field label="Primary role">
           <select required value={role} onChange={e => setRole(e.target.value)}>
             <option value="">Select your instrument or role…</option>
-            {TEAM_ROLES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {TEAM_ROLES.map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
           </select>
         </Field>
         <Field label="Secondary role (optional)">
           <select value={role2} onChange={e => setRole2(e.target.value)}>
             <option value="">None</option>
-            {TEAM_ROLES.filter(([id]) => id !== role).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {TEAM_ROLES.filter(([id]) => id !== role).map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
           </select>
         </Field>
         <footer>

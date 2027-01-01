@@ -13,8 +13,9 @@ import { Tools } from './tools.jsx';
 import { Finder, Show } from './extras.jsx';
 import { ChangelogModal } from './qol.jsx';
 import { openPins, refreshPins } from './pins.js';
+import { ensureMainTeam, syncDirectory } from './data.js';
 
-const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['add', 'Add'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/band', 'Band', /^\/band/, 'users']];
+const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['add', 'Add'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/team', 'Team', /^\/(team|band)/, 'users']];
 const notice = store(!sessionStorage.livingbreadHide), fresh = store(false);
 
 // If one screen breaks, the rest of the app keeps working.
@@ -40,10 +41,21 @@ function App() {
   const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
   useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : '', a === 'show' ? 'showing' : ''].join(' '); }, [focus, a]);
   useEffect(() => { if (['signin', 'settings', 'midi'].includes(a)) { panel.set(a); go('/', true); } }, [a]);
+  useEffect(() => {
+    if (a !== 'band') return;
+    const raw = (c || b || '').toLowerCase();
+    const mapped = raw === 'messages' ? 'chat' : raw === 'people' ? 'members' : raw === 'timeline' ? 'activity' : raw;
+    go(['chat', 'members', 'activity'].includes(mapped) && mapped !== 'chat' ? `/team/${mapped}` : '/team', true);
+  }, [a, b, c]);
   useEffect(() => { if (u) resumeAdd(); }, [!!u]);
+  useEffect(() => {
+    if (!u?.uid) return;
+    syncDirectory(u).catch(() => {});
+    ensureMainTeam(u).catch(() => {});
+  }, [u?.uid]);
   // Text shared to the app from a phone's browser arrives here.
   useEffect(() => { if (a !== 'add' || u === undefined) return; const x = new URLSearchParams(location.search), text = [x.get('title'), x.get('text')].filter(Boolean).join('\n'), many = /\n/.test(x.get('text') || ''); go('/songs', true); openAdd(many ? { text } : { q: (x.get('title') || x.get('text') || '').replace(/https?:\S+/g, '').replace(/\s*(chords?|lyrics|tabs?)\b.*$/i, '').trim() }); }, [a, u === undefined]);
-  const need = ['band', 'join', 'split'].includes(a) || c === 'edit';
+  const need = ['team', 'band', 'join', 'split'].includes(a) || c === 'edit';
   let page;
   if (u === undefined) page = <Loading />;
   else if (need && !u) page = <div class="empty"><h1>Sign in to continue</h1><p>{a === 'join' ? 'You\'ve been invited. Sign in or create an account to join.' : 'This part is for the worship team.'}</p><button class="main big" onClick={() => panel.set('signin')}>Sign in</button></div>;
@@ -54,15 +66,15 @@ function App() {
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
   else if (a === 'show' && b) page = <Show key={b} id={b} itemId={c} />;
   else if (a === 'storage') page = <StoragePage />;
-  else if (a === 'band') page = <P.Band id={b} tab={c} />;
+  else if (a === 'team' || a === 'band') page = <P.Band tab={a === 'team' ? (b || 'chat') : 'chat'} />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
-      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/band' && unread && <i class="dot" title="New messages" />}</Link>)}</nav>
+      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
       {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
-    {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the band.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
+    {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
     {!focus && a !== 'show' && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button></footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}{win === 'changelog' && <ChangelogModal onClose={shut} />}

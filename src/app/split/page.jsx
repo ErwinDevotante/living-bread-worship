@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { auth, db, newId } from '../store.js';
+import { auth, db, isLocal, newId } from '../store.js';
 import { detectKey, detectTempo, toMono } from '../audio/analysis.js';
 import { STEM_ORDER, audio, offline } from '../audio/engine.js';
 import { clock, layoutSections, parseChart } from '../music.js';
@@ -58,7 +58,7 @@ export function SplitPage({ id }) {
   const u = user.use(), song = useDoc('songs/' + id), old = useDoc(song?.trackId ? 'tracks/' + song.trackId : null);
   const [way, setWay] = useState('split'), [file, setFile] = useState(null), [own, setOwn] = useState([]), [count, setCount] = useState(4), [share, setShare] = useState(true);
   const [stage, setStage] = useState(null), [err, setErr] = useState(''), [use, setUse] = useState(null), [drag, setDrag] = useState(false), worker = useRef(), pick = useRef();
-  useEffect(() => { if (u) api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => setShare(false)); return () => worker.current?.terminate(); }, [u?.uid]);
+  useEffect(() => { if (u && !isLocal) api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => setShare(false)); else setShare(false); return () => worker.current?.terminate(); }, [u?.uid]);
   useEffect(() => { if (!stage) return; const f = e => e.preventDefault(); addEventListener('beforeunload', f); let l; navigator.wakeLock?.request('screen').then(x => { l = x; }).catch(() => {}); return () => { removeEventListener('beforeunload', f); l?.release(); }; }, [!!stage]);
   if (song === undefined) return <Loading />;
   if (!song || song.ownerId !== u?.uid) return <div class="empty"><h2>Only the person who added this song can add a backing track</h2><Link class="btn" to="/songs">Go to songs</Link></div>;

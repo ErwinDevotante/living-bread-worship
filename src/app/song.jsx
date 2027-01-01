@@ -27,7 +27,8 @@ function words(segs) {
   }));
   return out.filter(w => w.length);
 }
-export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrument, font, active, line, sounding, onChord, onLine, lyricsOnly, columns, chordColors }) {
+export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrument, font, active, line, sounding, onChord, onLine, lyricsOnly, columns, chordColors, collapseRepeats }) {
+  const [expanded, setExpanded] = useState({});
   const show = c => {
     if (!M.parseChord(c)) return c;
     const moved = M.transposeChord(c, shift, shownKey);
@@ -36,22 +37,36 @@ export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrum
   };
   const hide = lyricsOnly || instrument === 'drums' || instrument === 'others';
   const part = c => { if (instrument !== 'bass' || notation === 'numbers') return c; const p = M.parseChord(c); return p ? M.noteName(p.bass ?? p.root, shownKey) : c; };
+  const sigOf = s => `${(s.name || '').trim().toLowerCase()}|${s.lines.map(l => l.cue ? `@${l.cue}:${l.text}` : l.segs.map(g => `${g.chord || ''}${g.text || ''}`).join('')).join('\n').trim()}`;
+  const seen = new Set();
   return <div class={'chart' + (columns > 1 ? ' two' : '')} style={{ fontSize: font + 'px' }}>
-    {chart.sections.map((s, si) => <section key={si} id={'part-' + si} class={active === si ? 'now' : ''}>
-      <h3 class={'tape ' + tape(s.name)}>{s.name}</h3>
-      {s.lines.map((l, li) => {
-        if (l.cue) return !lyricsOnly && (l.cue === 'all' || instrument === 'all' || instrument === l.cue) ? <p class="cue" key={li}><b>{cap(l.cue === 'all' ? 'note' : l.cue)}</b> {l.text}</p> : null;
-        if (!l.segs.length) return <br key={li} />;
-        if (hide && !l.segs.some(g => g.text.trim())) return null;
-        const chords = !hide && l.segs.some(g => g.chord);
-        return <p key={li} id={`line-${si}-${li}`} class={'line' + (chords ? ' chords' : '') + (line && line.s === si && line.l === li ? ' here' : '')} onClick={onLine && (e => !e.target.closest('button') && onLine(si, li))}>{words(l.segs).map((w, wi) => <span class="word" key={wi}>{(w.some(x => x.g?.chord) ? w : w.map(x => ({ ...x, bare: true }))).map(({ g, gi, text, bare }) => {
-          const real = M.parseChord(g?.chord || '');
-          return <span class="seg" key={gi}>{chords && !bare && (real
-            ? <button class={'chord' + (chordColors ? (' fn-' + (chordFunction(show(g.chord), shownKey) || 'x')) : '') + (sounding === `${si}.${li}.${gi}` ? ' on' : '')} onClick={() => onChord?.(notation === 'numbers' ? M.transposeChord(g.chord, shift, shownKey) : show(g.chord))}>{part(show(g.chord))}</button>
-            : <i class={g?.chord ? 'chord' : 'chord none'}>{g?.chord || '\u200b'}</i>)}{(text || l.segs.some(x => x.text.trim())) && <span>{text || '\u00a0'}</span>}</span>;
-        })}</span>)}</p>;
-      })}
-    </section>)}
+    {chart.sections.map((s, si) => {
+      const sig = sigOf(s);
+      const isDup = collapseRepeats && sig.length > 2 && seen.has(sig);
+      if (sig.length > 2) seen.add(sig);
+      if (isDup && !expanded[si]) {
+        return <section key={si} id={'part-' + si} class={'collapsed' + (active === si ? ' now' : '')}>
+          <button type="button" class={'collapse-chip tape ' + tape(s.name)} onClick={() => setExpanded(o => ({ ...o, [si]: true }))}>
+            <span>Repeat {s.name}</span><small>Tap to expand</small>
+          </button>
+        </section>;
+      }
+      return <section key={si} id={'part-' + si} class={active === si ? 'now' : ''}>
+        <h3 class={'tape ' + tape(s.name)}>{s.name}{isDup && <button type="button" class="plain collapse-hide" onClick={() => setExpanded(o => ({ ...o, [si]: false }))}>Collapse</button>}</h3>
+        {s.lines.map((l, li) => {
+          if (l.cue) return !lyricsOnly && (l.cue === 'all' || instrument === 'all' || instrument === l.cue) ? <p class="cue" key={li}><b>{cap(l.cue === 'all' ? 'note' : l.cue)}</b> {l.text}</p> : null;
+          if (!l.segs.length) return <br key={li} />;
+          if (hide && !l.segs.some(g => g.text.trim())) return null;
+          const chords = !hide && l.segs.some(g => g.chord);
+          return <p key={li} id={`line-${si}-${li}`} class={'line' + (chords ? ' chords' : '') + (line && line.s === si && line.l === li ? ' here' : '')} onClick={onLine && (e => !e.target.closest('button') && onLine(si, li))}>{words(l.segs).map((w, wi) => <span class="word" key={wi}>{(w.some(x => x.g?.chord) ? w : w.map(x => ({ ...x, bare: true }))).map(({ g, gi, text, bare }) => {
+            const real = M.parseChord(g?.chord || '');
+            return <span class="seg" key={gi}>{chords && !bare && (real
+              ? <button class={'chord' + (chordColors ? (' fn-' + (chordFunction(show(g.chord), shownKey) || 'x')) : '') + (sounding === `${si}.${li}.${gi}` ? ' on' : '')} onClick={() => onChord?.(notation === 'numbers' ? M.transposeChord(g.chord, shift, shownKey) : show(g.chord))}>{part(show(g.chord))}</button>
+              : <i class={g?.chord ? 'chord' : 'chord none'}>{g?.chord || '\u200b'}</i>)}{(text || l.segs.some(x => x.text.trim())) && <span>{text || '\u00a0'}</span>}</span>;
+          })}</span>)}</p>;
+        })}
+      </section>;
+    })}
   </div>;
 }
 
@@ -151,7 +166,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
 
   useEffect(() => { setKey(baseKey); setCapo(+song.capo || 0); }, [song.id, baseKey, song.capo]);
   useEffect(() => { setSection(0); setLine(null); setLooping(false); setScrolling(false); return () => { engine.unload(); click.stop(); clearTimeout(starting.current); starting.current = null; strumming.current?.stop(); ear.current?.abort(); }; }, [song.id, track?.id]);
-  useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, style: p.clickStyle || 'sine', nudgeMs: p.clickNudgeMs || 0, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; });
+  useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, style: p.clickStyle || 'sine', nudgeMs: p.clickNudgeMs || 0, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; }, [mode, bpm, speed, beats, p.clickVolume, p.clickStyle, p.clickNudgeMs, p.split, open, track?.offset, track?.beats, track?.one]);
   useEffect(() => { const f = () => setClicking(click.on); click.listeners.add(f); return () => click.listeners.delete(f); }, []);
   useEffect(() => { if (loaded) engine.setSpeedAndKey(rate, semis).catch(e => toast(e, true)); }, [rate, semis, loaded]);
   useEffect(() => { if (ready) setMode(m => (m === 'scroll' ? 'track' : m)); else setMode(m => (m === 'track' ? 'scroll' : m)); }, [ready]);
@@ -169,12 +184,6 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
     let last = engine.position; const t = setInterval(() => { const now = engine.position; if (engine.playing && now < last - 0.4) setRate(r => { const n = Math.min(1, +(r + 0.05).toFixed(2)); if (n === 1 && r < 1) toast('Full speed'); return n; }); last = now; }, 120);
     return () => clearInterval(t);
   }, [climb, looping, loaded]);
-  // Two fingers make the words bigger or smaller, and the size is remembered.
-  useEffect(() => {
-    const e = score.current; let from = null, size = 0; const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    const down = x => { if (x.touches.length === 2) { from = gap(x.touches); size = prefs.get().font; } }, move = x => { if (from && x.touches.length === 2) { x.preventDefault(); const f = Math.max(12, Math.min(44, Math.round((size * gap(x.touches)) / from))); if (f !== prefs.get().font) setPref({ font: f }); } }, up = () => { from = null; };
-    e.addEventListener('touchstart', down, { passive: true }); e.addEventListener('touchmove', move, { passive: false }); e.addEventListener('touchend', up); return () => { e.removeEventListener('touchstart', down); e.removeEventListener('touchmove', move); e.removeEventListener('touchend', up); };
-  }, []);
   const ease = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
   const jump = (i, how = ease()) => document.getElementById('part-' + i)?.scrollIntoView({ block: 'start', behavior: how });
   const toLine = c => { const e = document.getElementById(`line-${c.s}-${c.l}`); if (e) scrollTo({ top: scrollY + e.getBoundingClientRect().top - innerHeight * (wide ? 0.38 : 0.28), behavior: ease() }); };
@@ -280,27 +289,36 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   useEffect(() => { live?.publish?.({ section, playing, key, line: line ? { s: line.s, l: line.l } : null }); }, [section, playing, key, line, live?.leading]);
   useEffect(() => { const a = live?.at; if (!a || a.section == null) return; setSection(a.section); if (a.key) setKey(a.key); setLine(a.line || null); requestAnimationFrame(() => (a.line ? toLine(a.line) : jump(a.section))); }, [live?.at?.stamp, live?.at?.section, live?.at?.key]);
 
-  // Two-finger pinch-to-zoom on chord sheet
+  // Two-finger pinch-to-zoom on chord sheet (respects pinchZoom pref)
   useEffect(() => {
     const el = score.current; if (!el || p.pinchZoom === false) return;
     let d0 = 0, f0 = p.font;
     const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     const ts = e => { if (e.touches.length === 2) { d0 = dist(e); f0 = prefs.get().font; } };
-    const tm = e => { if (e.touches.length === 2 && d0 > 10) { const next = Math.max(12, Math.min(44, Math.round(f0 * (dist(e) / d0)))); if (next !== prefs.get().font) setPref({ font: next }); } };
+    const tm = e => { if (e.touches.length === 2 && d0 > 10) { e.preventDefault(); const next = Math.max(12, Math.min(44, Math.round(f0 * (dist(e) / d0)))); if (next !== prefs.get().font) setPref({ font: next }); } };
     const te = () => { d0 = 0; };
     el.addEventListener('touchstart', ts, { passive: true });
-    el.addEventListener('touchmove', tm, { passive: true });
+    el.addEventListener('touchmove', tm, { passive: false });
     el.addEventListener('touchend', te, { passive: true });
     return () => { el.removeEventListener('touchstart', ts); el.removeEventListener('touchmove', tm); el.removeEventListener('touchend', te); };
   }, [p.pinchZoom]);
   const [padOpen, setPadOpen] = useState(false);
   const [stageCue, setStageCue] = useState(null);
   const cueTimer = useRef();
-  const flashCue = label => {
+  const showCueBanner = label => {
     setStageCue(label);
     clearTimeout(cueTimer.current);
-    cueTimer.current = setTimeout(() => setStageCue(null), 2600);
+    cueTimer.current = setTimeout(() => setStageCue(null), 2800);
   };
+  const flashCue = label => {
+    showCueBanner(label);
+    if (live?.leading && live?.publishCue) live.publishCue(label);
+  };
+  useEffect(() => {
+    const c = live?.at;
+    if (!c?.cue || !c?.cueStamp || Date.now() - c.cueStamp > 10000) return;
+    showCueBanner(c.cue);
+  }, [live?.at?.cueStamp]);
   const pads = usePad(p);
   useEffect(() => {
     if (!('mediaSession' in navigator) || !song) return;
@@ -310,10 +328,16 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
         artist: `${song.artist || 'Living Bread Worship'} · Key ${key}`,
         album: 'Living Bread Worship',
       });
-      navigator.mediaSession.setActionHandler('play', () => engine.play());
-      navigator.mediaSession.setActionHandler('pause', () => engine.pause());
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (mode === 'track' && loaded) engine.play();
+        else if (!playing) toggle();
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (mode === 'track' && loaded) engine.pause();
+        else halt();
+      });
     } catch { /* older browsers */ }
-  }, [song?.title, song?.artist, key]);
+  }, [song?.title, song?.artist, key, mode, loaded, playing]);
   const sounds = [...new Set(M.chartChords(chart).map(c => M.transposeChord(c.chord, shift, key)))], tip = open === 'view' && easyCapo(sounds, key);
   const names = [...new Set(M.chartChords(chart).map(c => { const t = M.transposeChord(c.chord, shift, key); return capo ? M.transposeChord(t, -capo, M.transposeKey(key, -capo)) : t; }))];
   const keys = M.isMinor(baseKey) ? M.MINOR_KEYS : M.KEYS, edit = menu.find(m => m[0] === 'edit');
@@ -398,8 +422,8 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
       {(p.instrument === 'guitar' || p.instrument === 'piano') && p.notation === 'letters' && names.length > 0 && <div class="shapes">{names.map(n => <button key={n} onClick={() => strum(n, audio().currentTime + 0.02)}><b>{n}</b>{p.instrument === 'guitar' ? <GuitarShape chord={n} /> : <PianoShape chord={n} />}</button>)}</div>}
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}
       {chart.sections.length
-        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
-        : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'The person who added this song hasn\'t added them.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
+        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} collapseRepeats={!!p.collapseRepeats} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
+        : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'Only owners, Leaders, and Super Admins can edit this song.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
       {next && <button class="nextsong" onClick={next.go}><span>Next song</span><b>{next.title}</b><Icon n="next" /></button>}
     </div>
 

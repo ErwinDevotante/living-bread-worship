@@ -1,10 +1,11 @@
 // Modular quality-of-life components for Living Bread Worship.
 import { useEffect, useState } from 'preact/hooks';
-import { Icon, Modal, attempt, confirmBox, go, share, toast, useDoc, useList, useNet, user } from './ui.jsx';
+import { Icon, MemberName, Modal, Tabs, attempt, confirmBox, files as disk, go, share, toast, useDoc, useList, useNet, user } from './ui.jsx';
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
-import { createSetlist, day, today } from './data.js';
+import { createSetlist, day, syncDirectory, today, useAppRole, useDirectory } from './data.js';
 import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
+import { canManageRecord, roleEmoji, smartTitleCase } from './worship-utils.js';
 
 export function CopySetlistButton({ set, roster = [] }) {
   const copy = attempt(async () => {
@@ -82,11 +83,34 @@ export function SongNotesBox({ songId, canEdit, initialNote = '' }) {
 }
 
 export function VoiceMemoBox({ songId }) {
-  const key = `livingbread:memo:${songId}`;
-  const [has, setHas] = useState(() => !!localStorage.getItem(key));
+  const legacyKey = `livingbread:memo:${songId}`;
+  const [has, setHas] = useState(false);
   const [rec, setRec] = useState(false);
   const [recorder, setRecorder] = useState(null);
-  const [url, setUrl] = useState(() => localStorage.getItem(key) || '');
+  const [url, setUrl] = useState('');
+
+  useEffect(() => {
+    let alive = true, objUrl = '';
+    const load = async () => {
+      try {
+        const blob = await disk('memos', s => s.get(songId));
+        if (!alive) return;
+        if (blob instanceof Blob) {
+          objUrl = URL.createObjectURL(blob);
+          setUrl(objUrl);
+          setHas(true);
+          return;
+        }
+      } catch { /* IndexedDB unavailable */ }
+      try {
+        const old = localStorage.getItem(legacyKey);
+        if (alive && old) { setUrl(old); setHas(true); }
+        else if (alive) { setUrl(''); setHas(false); }
+      } catch { if (alive) { setUrl(''); setHas(false); } }
+    };
+    load();
+    return () => { alive = false; if (objUrl) URL.revokeObjectURL(objUrl); };
+  }, [songId]);
 
   const toggleRec = attempt(async () => {
     if (rec && recorder) {
@@ -98,33 +122,31 @@ export function VoiceMemoBox({ songId }) {
     const mr = new MediaRecorder(stream);
     const chunks = [];
     mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    mr.onstop = () => {
+    mr.onstop = async () => {
       stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          localStorage.setItem(key, String(reader.result));
-          setUrl(String(reader.result));
-          setHas(true);
-          toast('Voice memo saved on this device');
-        } catch {
-          toast('Memo too large for device storage — try a shorter clip', true);
-        }
-      };
-      reader.readAsDataURL(blob);
+      try {
+        await disk('memos', s => s.put(blob, songId), true);
+        try { localStorage.removeItem(legacyKey); } catch { /* ignore */ }
+        setUrl(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return URL.createObjectURL(blob); });
+        setHas(true);
+        toast('Voice memo saved on this device');
+      } catch {
+        toast('Could not save voice memo on this device storage', true);
+      }
     };
     mr.start();
     setRecorder(mr);
     setRec(true);
   });
 
-  const dropMemo = () => {
-    localStorage.removeItem(key);
-    setUrl('');
+  const dropMemo = attempt(async () => {
+    try { await disk('memos', s => s.delete(songId), true); } catch { /* ignore */ }
+    try { localStorage.removeItem(legacyKey); } catch { /* ignore */ }
+    setUrl(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return ''; });
     setHas(false);
     toast('Voice memo removed');
-  };
+  });
 
   return <div class="memo-box noprint">
     <button class={rec ? 'bad' : ''} onClick={toggleRec}><Icon n="mic" />{rec ? 'Stop recording' : has ? 'Re-record memo' : 'Voice memo'}</button>
@@ -133,27 +155,47 @@ export function VoiceMemoBox({ songId }) {
   </div>;
 }
 
-export function DuplicateFinder({ songs, onClose }) {
+export function DuplicateFinder({ songs, sets, onClose }) {
+  const u = user.use(), appRole = useAppRole();
   const groups = findDuplicates(songs || []);
-  const merge = attempt(async (keep, dropSong) => {
-    if (!await confirmBox('Merge duplicate?', `Keep "${keep.title}" and remove "${dropSong.title}"?`, 'Merge')) return;
-    await db.del('songs/' + dropSong.id);
-    toast(`Kept "${keep.title}"`);
+  const merge = attempt(async (keep, group) => {
+    const others = group.filter(x => x.id !== keep.id);
+    if (!others.length) return;
+    const blocked = others.filter(x => !canManageRecord(x, u, appRole));
+    if (blocked.length) return toast('Only owners, Leaders, or Super Admins can remove those duplicates.', true);
+    if (!await confirmBox(
+      `Merge ${others.length} duplicate${others.length > 1 ? 's' : ''}?`,
+      `Keep "${keep.title}" and remove ${others.length} other copy${others.length > 1 ? 's' : ''}. Setlists referencing removed copies will be updated to point to the kept song.`,
+      'Merge'
+    )) return;
+    const dropIds = new Set(others.map(x => x.id));
+    let remapped = 0;
+    const allSets = sets || await new Promise(ok => { let off; off = db.watchList('setlists', { limit: 300 }, x => { ok(x); setTimeout(() => off?.()); }); });
+    for (const s of allSets || []) {
+      const items = s.items || [];
+      if (!items.some(it => dropIds.has(it.songId))) continue;
+      if (!canManageRecord(s, u, appRole)) continue;
+      await db.update('setlists/' + s.id, { items: items.map(it => dropIds.has(it.songId) ? { ...it, songId: keep.id } : it), updatedAt: Date.now() });
+      remapped++;
+    }
+    for (const d of others) await db.del('songs/' + d.id);
+    toast(`Kept "${keep.title}"${remapped ? ` · updated ${remapped} setlist${remapped > 1 ? 's' : ''}` : ''}`);
   });
   return <Modal title="Duplicate songs" onClose={onClose}>
-    {!groups.length ? <p class="quiet">No near-identical song titles found.</p> : groups.map((g, gi) => (
-      <section key={gi} class="dup-group">
-        <h3>{g[0].title} ({g.length} versions)</h3>
+    {!groups.length ? <p class="quiet">No near-identical song titles found.</p> : groups.map((g, gi) => {
+      const canMerge = g.every(x => x.id === g[0].id || canManageRecord(x, u, appRole));
+      return <section key={gi} class="dup-group">
+        <h3>{smartTitleCase(g[0].title)} ({g.length} versions)</h3>
         <ul class="list">
           {g.map(s => (
             <li key={s.id} class="item">
-              <span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown'} · {s.key || '?'} · {(s.chart || '').length} chars</span></span>
-              {g.length > 1 && <button class="plain" onClick={() => { const other = g.find(x => x.id !== s.id); if (other) merge(s, other); }}>Keep this</button>}
+              <span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown'} · {s.key || '?'} · {(s.chart || '').length} chars{s.ownerName ? ` · by ${s.ownerName}` : ''}</span></span>
+              {g.length > 1 && <button class="plain" disabled={!canMerge && !g.every(x => x.id === s.id || canManageRecord(x, u, appRole))} onClick={() => merge(s, g)}>Keep this</button>}
             </li>
           ))}
         </ul>
-      </section>
-    ))}
+      </section>;
+    })}
   </Modal>;
 }
 
@@ -204,12 +246,16 @@ export function AvailabilityPanel({ onClose }) {
   const away = Array.isArray(prof?.awayDates) ? prof.awayDates : [];
   const add = attempt(async () => {
     if (!path || !date || away.includes(date)) return;
-    await db.set(path, { ...(prof || {}), awayDates: [...away, date].sort() }, { merge: true });
+    const next = [...away, date].sort();
+    await db.set(path, { ...(prof || {}), awayDates: next }, { merge: true });
+    await syncDirectory(u, { awayDates: next });
     toast(`Marked unavailable: ${date}`);
   });
   const del = attempt(async d => {
     if (!path) return;
-    await db.set(path, { ...(prof || {}), awayDates: away.filter(x => x !== d) }, { merge: true });
+    const next = away.filter(x => x !== d);
+    await db.set(path, { ...(prof || {}), awayDates: next }, { merge: true });
+    await syncDirectory(u, { awayDates: next });
   });
   return <Modal title="Can't serve dates" onClose={onClose}>
     <p class="quiet">Mark dates you're away so leaders know before scheduling.</p>
@@ -243,9 +289,9 @@ export function FeedbackModal({ onClose }) {
     e.preventDefault();
     const u = user.get();
     const body = `[${kind}] ${msg.trim()}\nUser: ${u?.name || 'Guest'}\nPage: ${location.pathname}\nUA: ${navigator.userAgent}`;
-    if (!isLocal && u?.uid) {
-      await db.set(`users/${u.uid}/feedback/${Date.now()}`, { kind, msg: msg.trim(), page: location.pathname, at: Date.now() });
-      toast('Feedback saved — thank you!');
+    if (u?.uid) {
+      await db.set(`feedback/${Date.now()}_${u.uid.slice(0, 6)}`, { uid: u.uid, name: u.name || 'Member', kind, msg: msg.trim(), page: location.pathname, at: Date.now(), resolved: false });
+      toast(isLocal ? 'Feedback saved to Super Admin inbox!' : 'Feedback sent to Super Admins — thank you!');
     } else if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(body);
       toast('Feedback copied — paste to team chat');
@@ -291,19 +337,22 @@ export function ChangelogModal({ onClose }) {
 
 export function AdminPanel({ onClose, teams = [] }) {
   const u = user.use();
+  const dir = useDirectory();
   const adminDoc = useDoc(u ? 'app/admin' : null);
   const myRoleDoc = useDoc(u ? `roles/${u.uid}` : null);
   const myProf = useDoc(u ? `users/${u.uid}/profile/main` : null);
   const allRoles = useList(u ? 'roles' : null);
   const roleByUid = Object.fromEntries((allRoles || []).map(r => [r.id, r.role]));
   const isOwner = !!(u && adminDoc?.superAdminUid === u.uid);
-  const myAppRole = isOwner ? 'super_admin' : (myRoleDoc?.role || myProf?.appRole || 'member');
+  const myAppRole = isOwner ? 'super_admin' : (myRoleDoc?.role || myProf?.appRole || (isLocal ? 'super_admin' : 'member'));
+  const [tab, setTab] = useState('roles');
   const [pin, setPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [tries, setTries] = useState(0);
   const [lockUntil, setLockUntil] = useState(0);
   const [customUid, setCustomUid] = useState('');
   const [customRole, setCustomRole] = useState('leader');
+  const feedback = useList(myAppRole === 'super_admin' ? 'feedback' : null, { order: ['at', 'desc'], limit: 100 });
 
   const friendlyErr = e => {
     const msg = String(e?.message || e || '');
@@ -316,6 +365,7 @@ export function AdminPanel({ onClose, teams = [] }) {
   const setAppRole = async (uid, role, name = '') => {
     try {
       await db.set(`roles/${uid}`, { role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true });
+      await db.set(`directory/${uid}`, { appRole: role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true }).catch(() => {});
       if (uid === u?.uid) {
         await db.set(`users/${uid}/profile/main`, { appRole: role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true }).catch(() => {});
       }
@@ -348,6 +398,7 @@ export function AdminPanel({ onClose, teams = [] }) {
       }, { merge: true });
       await db.set(`roles/${u.uid}`, { role: 'super_admin', name: u.name || 'Owner', updatedAt: Date.now() }, { merge: true });
       await db.set(`users/${u.uid}/profile/main`, { appRole: 'super_admin', updatedAt: Date.now() }, { merge: true }).catch(() => {});
+      await syncDirectory(u, { appRole: 'super_admin' });
       setPin('');
       setTries(0);
       toast('Super Admin unlocked on this account.');
@@ -370,68 +421,103 @@ export function AdminPanel({ onClose, teams = [] }) {
   };
 
   const memberMap = new Map();
+  for (const m of dir || []) {
+    memberMap.set(m.id, {
+      uid: m.id,
+      name: m.name || 'Member',
+      role: m.role || '',
+      role2: m.role2 || '',
+      appRole: roleByUid[m.id] || m.appRole || (m.id === adminDoc?.superAdminUid ? 'super_admin' : 'member'),
+    });
+  }
   for (const t of teams || []) {
     for (const [uid, info] of Object.entries(t.members || {})) {
       if (!memberMap.has(uid)) {
-        memberMap.set(uid, { uid, name: info?.name || 'Member', appRole: roleByUid[uid] || (uid === adminDoc?.superAdminUid ? 'super_admin' : 'member') });
+        memberMap.set(uid, { uid, name: info?.name || 'Member', role: info?.instrument || '', appRole: roleByUid[uid] || (uid === adminDoc?.superAdminUid ? 'super_admin' : 'member') });
       }
     }
   }
-  const members = [...memberMap.values()];
+  const members = [...memberMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const openFb = (feedback || []).filter(f => !f.resolved).length;
 
   return <Modal title="Super Admin controls" onClose={onClose} wide>
-    <p class="quiet">Your app role: <b>{myAppRole === 'super_admin' ? 'Super Admin' : myAppRole === 'leader' ? 'Leader' : 'Member'}</b>. Leaders can lead sets & live sync; Super Admins manage roles.</p>
-    {myAppRole !== 'super_admin' && (
-      <form class="hint col" style="margin-bottom:12px" onSubmit={claimAdmin}>
-        <p>{adminDoc?.superAdminUid ? 'Enter the Admin PIN to verify ownership.' : 'Enter the church setup PIN to claim Super Admin on this account.'}</p>
-        <div class="row tight">
-          <input class="grow" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={e => setPin(e.target.value.replace(/\D/g, ''))} placeholder="4–8 digit PIN" aria-label="Admin PIN" />
-          <button class="main" disabled={pin.length < 4}>Unlock</button>
-        </div>
-      </form>
-    )}
+    <p class="quiet">Your app role: <b>{myAppRole === 'super_admin' ? 'Super Admin' : myAppRole === 'leader' ? 'Leader' : 'Member'}</b>. Owners, Leaders, and Super Admins can edit or delete church library songs & setlists.</p>
     {myAppRole === 'super_admin' && (
-      <form class="hint col" style="margin-bottom:12px" onSubmit={changePin}>
-        <p><b>Change Admin PIN</b></p>
-        <div class="row tight">
-          <input class="grow" type="password" inputMode="numeric" maxLength={8} value={newPin} onInput={e => setNewPin(e.target.value.replace(/\D/g, ''))} placeholder="New 4–8 digit PIN" aria-label="New Admin PIN" />
-          <button class="main" disabled={newPin.length < 4}>Save PIN</button>
-        </div>
-      </form>
+      <Tabs label="Admin section" value={tab} onChange={setTab} items={[['roles', 'Roles'], ['feedback', `Feedback${openFb ? ` (${openFb})` : ''}`]]} />
     )}
-    <section class="col">
-      <h3>Team members</h3>
-      {!members.length ? <p class="quiet">No team members found yet. Invite members from the Band tab.</p> : (
-        <ul class="list admin-list">
-          {members.map(m => (
-            <li key={m.uid} class="item admin-row">
-              <span class="names"><b>{m.name}{m.uid === u?.uid ? ' (you)' : ''}</b><small>{m.appRole === 'super_admin' ? 'Super Admin' : m.appRole === 'leader' ? 'Leader' : 'Member'} · {m.uid.slice(0, 8)}…</small></span>
-              {myAppRole === 'super_admin' && (
+    {tab === 'feedback' && myAppRole === 'super_admin' ? (
+      <section class="col" style="margin-top:8px">
+        {feedback === undefined ? <p class="quiet">Loading feedback…</p> : !feedback.length ? <p class="quiet">No feedback reports yet.</p> : (
+          <ul class="list admin-list">
+            {feedback.map(f => (
+              <li key={f.id} class={'item fb-item' + (f.resolved ? ' resolved' : '')}>
+                <span class="names">
+                  <b><span class={'tag' + (f.resolved ? '' : ' warn')}>{f.kind || 'Note'}</span> {f.name || 'Member'}</b>
+                  <span>{f.msg}</span>
+                  <small class="quiet">{f.page || '/'} · {new Date(f.at).toLocaleString()}</small>
+                </span>
                 <div class="row tight">
-                  <button class={m.appRole === 'leader' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'leader', m.name)}>Leader</button>
-                  <button class={m.appRole === 'member' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'member', m.name)}>Member</button>
-                  <button class={m.appRole === 'super_admin' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'super_admin', m.name)}>Admin</button>
+                  <button class="plain" onClick={attempt(() => db.update('feedback/' + f.id, { resolved: !f.resolved }))}>{f.resolved ? 'Reopen' : 'Resolve'}</button>
+                  <button class="plain danger" aria-label="Delete feedback" onClick={attempt(() => db.del('feedback/' + f.id))}><Icon n="trash" /></button>
                 </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-    {myAppRole === 'super_admin' && (
-      <section class="col" style="margin-top:12px">
-        <h3>Assign role by User ID</h3>
-        <div class="row tight">
-          <input class="grow" value={customUid} onInput={e => setCustomUid(e.target.value)} placeholder="Firebase UID" />
-          <select value={customRole} onChange={e => setCustomRole(e.target.value)}>
-            <option value="leader">Leader</option>
-            <option value="member">Member</option>
-            <option value="super_admin">Super Admin</option>
-          </select>
-          <button class="main" disabled={!customUid.trim()} onClick={() => { setAppRole(customUid.trim(), customRole); setCustomUid(''); }}>Assign</button>
-        </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
-    )}
+    ) : <>
+      {myAppRole !== 'super_admin' && (
+        <form class="hint col" style="margin-bottom:12px" onSubmit={claimAdmin}>
+          <p>{adminDoc?.superAdminUid ? 'Enter the Admin PIN to verify ownership.' : 'Enter the church setup PIN to claim Super Admin on this account.'}</p>
+          <div class="row tight">
+            <input class="grow" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={e => setPin(e.target.value.replace(/\D/g, ''))} placeholder="4–8 digit PIN" aria-label="Admin PIN" />
+            <button class="main" disabled={pin.length < 4}>Unlock</button>
+          </div>
+        </form>
+      )}
+      {myAppRole === 'super_admin' && (
+        <form class="hint col" style="margin-bottom:12px" onSubmit={changePin}>
+          <p><b>Change Admin PIN</b></p>
+          <div class="row tight">
+            <input class="grow" type="password" inputMode="numeric" maxLength={8} value={newPin} onInput={e => setNewPin(e.target.value.replace(/\D/g, ''))} placeholder="New 4–8 digit PIN" aria-label="New Admin PIN" />
+            <button class="main" disabled={newPin.length < 4}>Save PIN</button>
+          </div>
+        </form>
+      )}
+      <section class="col">
+        <h3>Team members</h3>
+        {!members.length ? <p class="quiet">No team members found yet. Open the Team tab to sync the roster.</p> : (
+          <ul class="list admin-list">
+            {members.map(m => (
+              <li key={m.uid} class="item admin-row">
+                <span class="names"><b><MemberName name={`${m.name}${m.uid === u?.uid ? ' (you)' : ''}`} role={m.role} role2={m.role2} /></b><small>{m.appRole === 'super_admin' ? 'Super Admin' : m.appRole === 'leader' ? 'Leader' : 'Member'} · {m.uid.slice(0, 8)}…</small></span>
+                {myAppRole === 'super_admin' && (
+                  <div class="row tight">
+                    <button class={m.appRole === 'leader' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'leader', m.name)}>Leader</button>
+                    <button class={m.appRole === 'member' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'member', m.name)}>Member</button>
+                    <button class={m.appRole === 'super_admin' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'super_admin', m.name)}>Admin</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {myAppRole === 'super_admin' && (
+        <section class="col" style="margin-top:12px">
+          <h3>Assign role by User ID</h3>
+          <div class="row tight">
+            <input class="grow" value={customUid} onInput={e => setCustomUid(e.target.value)} placeholder="Firebase UID" />
+            <select value={customRole} onChange={e => setCustomRole(e.target.value)}>
+              <option value="leader">Leader</option>
+              <option value="member">Member</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+            <button class="main" disabled={!customUid.trim()} onClick={() => { setAppRole(customUid.trim(), customRole); setCustomUid(''); }}>Assign</button>
+          </div>
+        </section>
+      )}
+    </>}
     <footer><button onClick={onClose}>Done</button></footer>
   </Modal>;
 }

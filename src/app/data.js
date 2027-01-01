@@ -1,17 +1,112 @@
-// Shared pieces for making songs and setlists.
+// Shared pieces for making songs, setlists, single-church directory, and canonical team state.
 import * as M from './music.js';
-import { db, newId } from './store.js';
-import { user } from './ui.jsx';
+import { db, isLocal, newId, union } from './store.js';
+import { useDoc, useList, user } from './ui.jsx';
+import { TEAM_ID, TEAM_NAME, detectTopic, smartTitleCase } from './worship-utils.js';
 
 export const LANGS = ['English', 'Tagalog', 'Spanish', 'Portuguese', 'French', 'Korean', 'Indonesian', 'Other'];
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const newest = l => [...l].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-export async function createSong(data) {
-  const u = user.get(), now = Date.now();
-  return db.add('songs', { ownerId: u.uid, ownerName: u.name, title: '', artist: '', key: '', bpm: null, beats: 4, capo: 0, duration: 0, genre: '', language: '', tags: [], chart: '', youtube: '', artwork: '', public: false, ratings: {}, trackId: null, createdAt: now, updatedAt: now, ...data });
+
+export async function syncDirectory(u, patch = {}) {
+  if (!u?.uid) return;
+  const clean = {
+    uid: u.uid,
+    name: patch.name ?? u.name ?? 'Team Member',
+    ...(patch.role !== undefined ? { role: patch.role || '' } : {}),
+    ...(patch.role2 !== undefined ? { role2: patch.role2 || '' } : {}),
+    ...(patch.appRole !== undefined ? { appRole: patch.appRole || 'member' } : {}),
+    ...(patch.awayDates !== undefined ? { awayDates: Array.isArray(patch.awayDates) ? patch.awayDates : [] } : {}),
+    updatedAt: Date.now(),
+  };
+  await db.set(`directory/${u.uid}`, clean, { merge: true }).catch(() => {});
 }
 
-export const toItem = s => ({ id: newId(), songId: s.id, title: s.title, artist: s.artist || '', key: s.key || M.guessKey(M.parseChart(s.chart)) || '', bpm: s.bpm || null, beats: s.beats || 4, capo: s.capo || 0, duration: s.duration || 0, chart: s.chart || '', youtube: s.youtube || '', artwork: s.artwork || '', note: '', leads: '' });
+export async function ensureMainTeam(u) {
+  if (!u?.uid) return null;
+  const existing = await db.get(`teams/${TEAM_ID}`).catch(() => null);
+  const now = Date.now();
+  if (!existing) {
+    await db.set(`teams/${TEAM_ID}`, {
+      ownerId: u.uid,
+      name: TEAM_NAME,
+      memberIds: [u.uid],
+      members: { [u.uid]: { name: u.name || 'Team Member', role: 'owner' } },
+      createdAt: now,
+      updatedAt: now,
+    }).catch(() => {});
+    return db.get(`teams/${TEAM_ID}`).catch(() => null);
+  }
+  if (!existing.memberIds?.includes(u.uid)) {
+    await db.update(`teams/${TEAM_ID}`, {
+      memberIds: union(u.uid),
+      ['members.' + u.uid]: { name: u.name || 'Team Member', role: 'member' },
+      updatedAt: now,
+    }).catch(() => {});
+  }
+  return existing;
+}
+
+export function useAppRole() {
+  const u = user.use();
+  const adminDoc = useDoc(u ? 'app/admin' : null);
+  const roleDoc = useDoc(u ? `roles/${u.uid}` : null);
+  const prof = useDoc(u ? `users/${u.uid}/profile/main` : null);
+  if (!u) return 'member';
+  if (isLocal) return 'super_admin';
+  if (adminDoc?.superAdminUid === u.uid) return 'super_admin';
+  return roleDoc?.role || prof?.appRole || 'member';
+}
+
+export function useDirectory() {
+  const u = user.use();
+  const list = useList(u ? 'directory' : null);
+  const byUid = {};
+  const byName = {};
+  for (const m of list || []) {
+    const id = m.uid || m.id;
+    if (!id) continue;
+    byUid[id] = { ...m, uid: id };
+    if (m.name) byName[String(m.name).trim().toLowerCase()] = { ...m, uid: id };
+  }
+  return { list: list || [], byUid, byName, ready: list !== undefined };
+}
+
+export async function createSong(data) {
+  const u = user.get(), now = Date.now();
+  const rawTitle = String(data.title || '').trim() || 'Untitled';
+  const title = data.keepTitleCase ? rawTitle : smartTitleCase(rawTitle);
+  const topic = data.topic || detectTopic({ ...data, title });
+  const { keepTitleCase: _, ...rest } = data;
+  return db.add('songs', {
+    ownerId: u.uid,
+    ownerName: u.name,
+    title,
+    artist: '',
+    key: '',
+    bpm: null,
+    beats: 4,
+    capo: 0,
+    duration: 0,
+    genre: '',
+    language: '',
+    tags: [],
+    chart: '',
+    youtube: '',
+    artwork: '',
+    topic,
+    public: true,
+    ratings: {},
+    trackId: null,
+    createdAt: now,
+    updatedAt: now,
+    ...rest,
+    title,
+    topic,
+  });
+}
+
+export const toItem = s => ({ id: newId(), songId: s.id, title: s.title, artist: s.artist || '', key: s.key || M.guessKey(M.parseChart(s.chart)) || '', bpm: s.bpm || null, beats: s.beats || 4, capo: s.capo || 0, duration: s.duration || 0, chart: s.chart || '', youtube: s.youtube || '', artwork: s.artwork || '', topic: s.topic || detectTopic(s), note: '', leads: '' });
 export const log = (id, what) => { const u = user.get(); return db.add(`setlists/${id}/logs`, { uid: u.uid, name: u.name, what, at: Date.now() }); };
 export async function putItems(set, items, what) { await db.update('setlists/' + set.id, { items, updatedAt: Date.now() }); await log(set.id, what); }
 export async function addSong(set, song, track) {
@@ -25,10 +120,24 @@ export async function addSong(set, song, track) {
 }
 export const nextSunday = () => { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const day = s => (s ? new Date(s + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'No date');
-export async function createSetlist(title, date) {
+export async function createSetlist(rawTitle, date, keepCase = false) {
   const u = user.get(), now = Date.now(), id = newId();
-  await db.set('setlists/' + id, { ownerId: u.uid, ownerName: u.name, title, date, public: false, memberIds: [u.uid], members: { [u.uid]: { name: u.name, role: 'owner' } }, items: [], createdAt: now, updatedAt: now });
-  await db.set(`setlists/${id}/private/invite`, { code: newId() }); await log(id, 'created this setlist');
+  const title = keepCase ? (String(rawTitle || '').trim() || 'Untitled Setlist') : (smartTitleCase(rawTitle) || 'Untitled Setlist');
+  await db.set('setlists/' + id, {
+    ownerId: u.uid,
+    ownerName: u.name,
+    title,
+    date,
+    public: true,
+    memberIds: [u.uid],
+    members: { [u.uid]: { name: u.name, role: 'owner' } },
+    items: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+  await db.set(`setlists/${id}/private/invite`, { code: newId() });
+  await log(id, 'created this setlist');
+  await db.add(`teams/${TEAM_ID}/events`, { uid: u.uid, name: u.name, what: `planned "${title}"`, link: '/setlists/' + id, at: now }).catch(() => {});
   return id;
 }
 // Rewrites a chart in a new key, keeping its layout.
