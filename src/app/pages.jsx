@@ -50,7 +50,7 @@ export function Home() {
     <section><div class="titlebar"><h2>{p.showPractice ? 'Practice' : 'Recent songs'}</h2><Link to="/songs">All songs</Link></div>{seen.length ? <ul class="tiles">{seen.map(s => <li key={s.id}><Link to={'/songs/' + s.id}><Art src={s.artwork} title={s.title} /><span class="names"><b>{s.title}</b><span>{s.artist}</span></span>{s.key && <span class="keytag">{s.key}</span>}</Link></li>)}</ul> : <p class="quiet">Songs you open will show up here.</p>}</section>
     <div class="home-stage-accent" aria-hidden="true"><BandStrip /></div>
     <Verse />
-    {making && <NewSetlist onClose={() => setMaking(false)} />}{tplOpen && <TemplatePicker onClose={() => setTplOpen(false)} />}</div>;
+    {making && <NewSetlist onClose={() => setMaking(false)} />}</div>;
 }
 function ReadyCard({ set }) { const r = useReady(set), of = set.items.length; return <button class="minicard" onClick={() => go('/setlists/' + set.id)}><Ring n={r.n} of={of} /><span class="names"><b>{r.n === of ? 'Ready to go' : 'My practice'}</b><span class="wrap">{r.n === of ? 'You know every song' : 'Mark the songs you know'}</span></span></button>; }
 function SaveBox({ set, onClose }) { const tracks = useDoc(`setlists/${set.id}/private/tracks`); return tracks === undefined ? null : <SaveOffline set={set} tracks={tracks} onClose={onClose} />; }
@@ -133,7 +133,7 @@ export function Setlists() {
     {all === undefined ? <Loading /> : !l.length ? <Empty title={q ? 'No setlists match' : 'No setlists yet'}><p>{!q && 'Make one for the next service, then add songs to it.'}</p></Empty> : tab === 'mine' && sort === 'new' && !q
       ? <>{[['Coming up', l.filter(s => s.date >= today()).sort((a, b) => a.date.localeCompare(b.date))], ['Past', l.filter(s => !(s.date >= today())).sort((a, b) => (b.date || '').localeCompare(a.date || ''))]].map(([t, x]) => x.length > 0 && <section key={t}><h2>{t}</h2><ul class="list">{x.map(s => <SetRow s={s} key={s.id} />)}</ul></section>)}</>
       : <ul class="list">{l.map(s => <SetRow s={s} key={s.id} />)}</ul>}
-    {making && <NewSetlist onClose={() => setMaking(false)} />}</div>;
+    {making && <NewSetlist onClose={() => setMaking(false)} />}{tplOpen && <TemplatePicker onClose={() => setTplOpen(false)} />}</div>;
 }
 const Invite = ({ kind, id }) => {
   const inv = useDoc(`${kind}/${id}/private/invite`); if (!inv) return null;
@@ -347,7 +347,7 @@ export function Join({ kind, id, code }) {
 
 /* ---------- account and tools ---------- */
 export function Settings({ onClose }) {
-  const u = user.use(), p = prefs.use(), [tab, setTab] = useState('you'), [name, setName] = useState(u?.name || ''), [use, setUse] = useState(null), pick = useRef();
+  const u = user.use(), p = prefs.use(), [tab, setTab] = useState('you'), [name, setName] = useState(u?.name || ''), [use, setUse] = useState(null), [avail, setAvail] = useState(false), [fb, setFb] = useState(false), pick = useRef(), prefPick = useRef();
   useEffect(() => { if (u) api('/usage').then(setUse).catch(() => {}); }, [u?.uid]);
   const backup = attempt(async () => { const l = await new Promise(ok => { let off; off = db.watchList('songs', { where: [['ownerId', '==', u.uid]] }, x => { ok(x); setTimeout(() => off?.()); }); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-music', songs: l.map(({ id, ownerId, ownerName, ratings, trackId, ...x }) => x) }, null, 1)], { type: 'application/json' })); a.download = `Living Bread Worship songs ${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
   const restore = attempt(async f => { if (!f) return; let j; try { j = JSON.parse(await f.text()); } catch { /* handled below */ } if (j?.app !== 'living-bread-music' || !Array.isArray(j.songs)) throw new Error('That isn\'t a backup from this app.'); if (!await confirmBox(`Add ${j.songs.length} songs?`, 'They\'re added next to the songs you already have. Nothing is replaced.', 'Add songs')) return; for (const x of j.songs) await createSong({ title: String(x.title || 'Untitled'), artist: String(x.artist || ''), key: x.key || '', bpm: +x.bpm || null, beats: +x.beats || 4, capo: +x.capo || 0, duration: +x.duration || 0, genre: String(x.genre || ''), language: String(x.language || ''), tags: (x.tags || []).map(String), chart: String(x.chart || ''), youtube: M.youtubeId(x.youtube), artwork: /^https:/.test(x.artwork) ? x.artwork : '' }); toast(`Added ${j.songs.length} songs`); });
