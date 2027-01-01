@@ -9,6 +9,9 @@ import {
   restedSongs,
   keyChangedFromHistory,
   validatePrefsBackup,
+  parseChordSites,
+  buildChordSiteSearch,
+  generateMinimalThumb,
 } from '../src/app/qol-utils.js';
 
 test('formatSetlistChat builds clean WhatsApp/Messenger summary', () => {
@@ -85,4 +88,21 @@ test('validatePrefsBackup whitelists valid app preference keys only', () => {
   const clean = validatePrefsBackup({ theme: 'oled', uiScale: 1.1, chordColors: true, badKey: 'hack' });
   assert.deepEqual(clean, { theme: 'oled', uiScale: 1.1, chordColors: true });
   assert.equal(validatePrefsBackup(null), null);
+});
+
+test('parseChordSites and buildChordSiteSearch handle custom domains cleanly', () => {
+  const sites = parseChordSites('https://www.praisecharts.com/songs, songselect.ccli.com\nnot-a-domain');
+  assert.deepEqual(sites, ['www.praisecharts.com', 'songselect.ccli.com']);
+  const [label, url] = buildChordSiteSearch(sites[0], 'Goodness of God');
+  assert.equal(label, 'Praisecharts');
+  assert.match(url, /site%3Awww\.praisecharts\.com/);
+});
+
+test('generateMinimalThumb outputs deterministic minimalist SVG data URI', () => {
+  const a = generateMinimalThumb('Papuri Kay Yahweh', ['Fast Praise']);
+  const b = generateMinimalThumb('Papuri Kay Yahweh', ['Fast Praise']);
+  const c = generateMinimalThumb('Silent Night', ['Altar']);
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+  assert.match(a, /^data:image\/svg\+xml;utf8,/);
 });

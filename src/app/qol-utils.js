@@ -134,9 +134,123 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'extraChordSites',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];
   return clean;
 }
+
+
+export function parseChordSites(raw = '') {
+  return String(raw || '')
+    .split(/[\n,]+/)
+    .map(s => s.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, ''))
+    .filter(s => s && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(s));
+}
+
+export function buildChordSiteSearch(domain, term) {
+  const clean = String(domain || '').trim();
+  const label = clean.replace(/^www\./i, '').split('.')[0];
+  return [label.charAt(0).toUpperCase() + label.slice(1), `https://www.google.com/search?q=${encodeURIComponent(`site:${clean} ${term} chords`)}`];
+}
+
+// Deterministic minimalist pastel SVG thumbnail matching the app's built-in Cover style.
+export function generateMinimalThumb(title = 'Song', tags = [], genre = '') {
+  const palettes = [
+    ['#d5e8f2', '#8fc1dc', '#ffe59a'],
+    ['#ffe9ad', '#f5c98f', '#ffffff'],
+    ['#f9d5d6', '#eda7ae', '#ffe59a'],
+    ['#d6e9d3', '#9ecb9f', '#ffffff'],
+    ['#e2daf1', '#b9a6df', '#ffe59a'],
+    ['#f5dcc2', '#dba878', '#ffffff'],
+  ];
+  const seed = [...String(title || '?')].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7);
+  const hint = `${(tags || []).join(' ')} ${genre || ''}`.toLowerCase();
+  const [bg, a, b] = palettes[seed % palettes.length];
+  let motif = seed % 5;
+  if (/altar|prayer|slow|soak|communion/.test(hint)) motif = 0; // soft sunrise hill
+  else if (/fast|praise|upbeat|joy|opening/.test(hint)) motif = 1; // concentric arcs
+  else if (/hymn|cross|offering/.test(hint)) motif = 2; // wooden slat rhythm
+  const x = 14 + ((seed >>> 4) % 20);
+  let shapes = '';
+  if (motif === 0) {
+    shapes = `<circle cx="${x}" cy="16" r="8" fill="${b}"/><path d="M0 34q12-10 24 0t24 0v14H0z" fill="${a}"/>`;
+  } else if (motif === 1) {
+    shapes = [0, 1, 2, 3].map(i => `<circle cx="${x}" cy="48" r="${38 - i * 8}" fill="${i % 2 ? b : a}" opacity=".78"/>`).join('');
+  } else if (motif === 2) {
+    shapes = [0, 1, 2, 3, 4].map(i => `<rect x="${6 + i * 8}" y="${14 + ((seed >>> (i * 2)) % 14)}" width="5" height="36" rx="2.5" fill="${i % 2 ? b : a}"/>`).join('')
+      + `<rect x="22" y="10" width="4" height="28" rx="1" fill="#ffffff" opacity=".88"/><rect x="15" y="18" width="18" height="4" rx="1" fill="#ffffff" opacity=".88"/>`;
+  } else if (motif === 3) {
+    shapes = `<path d="M-4 40L${x} 12 52 44v8H-4z" fill="${a}"/><circle cx="36" cy="13" r="5" fill="${b}"/>`;
+  } else {
+    shapes = `<path d="M0 48A34 34 0 0134 14h14v34z" fill="${a}"/><path d="M14 48a24 24 0 0124-24h10v24z" fill="${b}"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="${bg}"/>${shapes}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const APP_VERSION = '1.7.1';
+export const APP_CHANGELOG = [
+  ['v1.7.1', 'New Living Bread Worship app icon & logo set', [
+    'Replaced favicon.png, icon-192.png, icon-512.png, logo-small.webp, and logo.webp with the new deep ocean-blue, gold ring, white cross, and worship instrument vector icon',
+    'Updated manifest.webmanifest theme/background colors to #14384c to match the new icon',
+  ]],
+  ['v1.7.0', 'UI polish, in-app Changelog, custom chord sites, Super Admin & Leader roles', [
+    'Fixed duplicate offline banners so only one clean status banner appears',
+    'Fixed active mood chip styling (--ground/--main/--on-main) so the All chip text is clearly visible',
+    'Cleaned up Songs page toolbar button wrapping on phones',
+    'Added in-app Changelog modal linked right beside "made by Tulpho🤖"',
+    'Made Setlist Templates and Mood Tags toggleable in Preferences (both off by default for a cleaner UI)',
+    'Added Custom chord search websites setting in Preferences (auto-added to Add a Song search chips)',
+    'Added Super Admin & Leader app roles with member role management panel and ability for Leaders to lead sets',
+    'Auto-generates minimalist pastel SVG thumbnails for every new song',
+  ]],
+  ['v1.6.2', 'Hotfix: Home & Preferences crashes', [
+    'Fixed Can\'t find variable: tplOpen crash on Home',
+    'Fixed missing avail, fb, and prefPick state declarations inside Settings',
+  ]],
+  ['v1.6.1', 'Credit banner & security audit', [
+    'Added subtle bottom footer banner made by Tulpho🤖',
+    'Completed unit test (34/34), JS syntax, and security/crash audit',
+    'Normalized sequential versioning and added CHANGELOG.md',
+  ]],
+  ['v1.6.0', 'Wooden hill cross fix & 44 QoL upgrades', [
+    'Replaced the plain white cross on the Home hill directly with the wooden pallet slat cross',
+    'Added Drone Pad Rain/Air layer & smooth key glide transitions',
+    'Added Fade out, Click style picker, Click nudge (-100..+100 ms), Test L/R, Tap BPM, and Karaoke Vox mute',
+    'Added Copy for chat, Guest QR, Live Banner, Mood chips, Duplicates, Rested songs, Templates, Key-change warnings & Pivot hints',
+    'Added Song cues, Voice memos, Personal capo memory, Vocal comfort badge, Chord function colors, Pinch-to-zoom, Touch lock, Loop A–B',
+    'Upgraded /show Stage Monitor mode, Clear/Black/Verse hotkeys, Ctrl+K quick commands, and Prefs backup/restore',
+  ]],
+  ['v1.5.1', 'Living Bread Worship rename & build fixes', [
+    'Renamed user-facing branding to Living Bread Worship',
+    'Fixed Cloudflare JSX build error and Firestore 4-segment profile path',
+  ]],
+  ['v1.5.0', 'iPhone 14 stability, Pad overhaul, Storage & church art', [
+    'Built zero-download Phone Lite 4-stem separator to prevent iPhone 14 Safari tab crashes',
+    'Locked heavy ONNX models as Computer only on iOS with automatic Phone Lite fallback',
+    'Upgraded Drone Pad presets, sub-weight, cathedral reverb, and I/IV/V/vi chord swells',
+    'Added Saved tracks (/storage) page, OLED theme, global text size slider, Undo/Redo in song editor, and church silhouette art',
+  ]],
+  ['v1.4.0', 'Account fixes, offline mode & visual audit', [
+    'Verified email sign-up, sign-in, password reset, and sign-out',
+    'Added Save offline for setlists with automatic background updates',
+    'Added /show lyrics projection, Arrange parts, How it flows graph, Build up speed, Find search, and daily verse',
+  ]],
+  ['v1.3.0', 'Modern pastel mobile UX & smart song import', [
+    'Switched to rounded pastel church palette with mobile bottom sheets and center Add button',
+    'Added smart Paste from website cleaner, Google search flow, and in-setlist New song',
+    'Added built-in Tuner & Metronome, service roster, private notes, and Home Screen install prompt',
+  ]],
+  ['v1.2.0', 'Church theme, BS-RoFormer & stability overhaul', [
+    'Served 6-part model from Worker and added free BS-RoFormer desktop GPU option',
+    'Added church logo/stage colors, modal dialogs, beat drift tracking, upright mixer faders, and Error Guard',
+  ]],
+  ['v1.1.0', 'Living Bread Music (permanently free overhaul)', [
+    'Removed all paid APIs and switched to on-device browser stem splitting + free Cloudflare/Firebase tiers',
+  ]],
+  ['v1.0.0', 'Foldback (initial recreation)', [
+    'Core chords, setlists, live band sync, track player, mixer, PDF import, and community discovery',
+  ]],
+];

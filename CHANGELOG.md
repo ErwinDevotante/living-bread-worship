@@ -5,6 +5,24 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## v1.7.1 — New App Icon & Logo Set
+- Replaced `favicon.png` (64×64), `icon-192.png`, `icon-512.png`, `logo-small.webp` (128×128), and `logo.webp` (512×512) with the new deep ocean-blue, golden ring, white cross, and worship instrument vector icon
+- Updated `public/manifest.webmanifest` `background_color` and `theme_color` to `#14384c`
+
+## v1.7.0 — UI Polish, Changelog Modal, Custom Chord Sites, Super Admin & Thumbnails
+- Fixed duplicate offline banners by keeping only the single `<Status />` banner
+- Fixed active mood filter chip (`All`) invisible text by switching from undefined `var(--bg)` to the app's real `--main`/`--on-main` and `--butter` variables
+- Cleaned up Songs page toolbar button wrapping on phones into a compact single-row horizontal strip
+- Added in-app **Changelog** modal linked beside `made by Tulpho🤖`
+- Made **Setlist Templates** (`showTemplates`) and **Mood Tags** (`showMoodTags`) toggleable in Preferences (both off by default for a cleaner mobile UX)
+- Added **Extra chord search websites** field in Preferences (automatically added to Add a Song search chips)
+- Added **Super Admin** & **Leader** app roles with member role management modal (`AdminPanel`) and ability for Leaders to lead sets
+- Auto-generates minimalist pastel SVG thumbnails for every new song matching the built-in artwork style
+
+## v1.6.2 — Hotfix: Home Screen Crash (`tplOpen`)
+- Fixed `Can't find variable: tplOpen` crash on Home by moving `<TemplatePicker />` from `Home` into `Setlists` where `tplOpen` state is declared
+- Also fixed missing `avail`, `fb`, and `prefPick` declarations inside `Settings` (Preferences modal) discovered during follow-up scope audit
+
 ## v1.6.1 — Credit Banner & Full Audit
 - Added subtle bottom footer banner `made by Tulpho🤖` in `src/app/main.jsx` and `src/app/style.css` (hidden on distraction-free `perform`, `show`, and `split` views, padded above the iPhone bottom nav bar)
 - Completed full unit test (34/34), JS syntax (31/31), security, and crash-safety audit (0 issues)

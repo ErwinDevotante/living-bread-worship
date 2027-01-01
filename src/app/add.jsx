@@ -6,7 +6,8 @@ import { fileToChart } from './import.js';
 import { cleanChart, fromCopied, readClipboard } from './paste.js';
 import { Chart } from './song.jsx';
 import { LANGS, addSong, createSong, day, log, putItems, today } from './data.js';
-import { Art, Choice, Field, Icon, Loading, Modal, Tabs, api, attempt, confirmBox, go, needUser, panel, store, toast, useDoc, useHistory, useList, user } from './ui.jsx';
+import { buildChordSiteSearch, generateMinimalThumb, parseChordSites } from './qol-utils.js';
+import { Art, Choice, Field, Icon, Loading, Modal, Tabs, api, attempt, confirmBox, go, needUser, panel, prefs, store, toast, useDoc, useHistory, useList, user } from './ui.jsx';
 
 const DRAFT = 'livingbread:adding', FILES = '.pdf,.txt,.cho,.crd,.chopro,.chordpro,.pro';
 const blank = { title: '', artist: '', key: '', bpm: null, capo: 0, beats: 4, genre: '', duration: 0, artwork: '', youtube: '', chart: '' };
@@ -22,6 +23,7 @@ const chordSites = q => {
     ['Chordie', `https://www.chordie.com/?q=${enc}`],
     ['PraiseCharts', `https://www.google.com/search?q=${encodeURIComponent(`site:praisecharts.com ${term} chords`)}`],
     ['Google Chords', `https://www.google.com/search?q=${encodeURIComponent(`${term} chords lyrics`)}`],
+    ...parseChordSites(prefs.get().extraChordSites).map(d => buildChordSiteSearch(d, term)),
   ];
 };
 
@@ -105,7 +107,7 @@ export function AddSong({ onClose }) {
     setLeft({ lines: x.dropped, raw: x.raw }); setAway(false); setShow('look'); setStep('check');
   };
   const paste = attempt(async () => use(fromCopied(await readClipboard())));
-  const google = () => { const x = step === 'find' && !d.title ? { ...d, title: q.trim() } : d; setD(x); if (x.title) setStep('check'); setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: x, step: x.title ? 'check' : step, setId: into, away: true, at: Date.now() })); } catch { /* fine */ } window.open(googled(x), '_blank', 'noopener'); };
+  const google = () => { const x = step === 'find' && !d.title ? { ...d, artwork: payloadThumb, title: q.trim() } : d; setD(x); if (x.title) setStep('check'); setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: x, step: x.title ? 'check' : step, setId: into, away: true, at: Date.now() })); } catch { /* fine */ } window.open(googled(x), '_blank', 'noopener'); };
   const file = attempt(async f => { if (f) { const text = await fileToChart(f); use({ ...cleanChart(text), raw: text }, f.name.replace(/\.\w+$/, '')); } });
   const existing = attempt(async s => { if (!into) { done(); return go('/songs/' + s.id); } await addSong(await db.get('setlists/' + into), s, s.trackId ? await db.get('tracks/' + s.trackId) : null); toast(`Added ${s.title}`); done(); });
   const save = async (again) => {

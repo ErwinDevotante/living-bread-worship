@@ -4,7 +4,7 @@ import { Icon, Modal, attempt, confirmBox, go, share, toast, useDoc, useNet, use
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
 import { createSetlist, day, today } from './data.js';
-import { MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs } from './qol-utils.js';
+import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs } from './qol-utils.js';
 
 export function CopySetlistButton({ set, roster = [] }) {
   const copy = attempt(async () => {
@@ -268,5 +268,88 @@ export function ScriptureSlideModal({ onClose, onInsert }) {
     <label class="field"><span>Reference</span><input value={ref} onInput={e => setRef(e.target.value)} placeholder="e.g. Psalm 23:1" /></label>
     <label class="field"><span>Verse text</span><textarea rows={4} value={text} onInput={e => setText(e.target.value)} /></label>
     <footer><button onClick={onClose}>Cancel</button><button class="main" onClick={() => { onInsert?.({ ref: ref.trim(), text: text.trim() }); onClose(); }}>Show on screen</button></footer>
+  </Modal>;
+}
+
+
+export function ChangelogModal({ onClose }) {
+  return <Modal title={`What's new · v${APP_VERSION}`} onClose={onClose} wide>
+    <p class="quiet">Complete version history for Living Bread Worship.</p>
+    <div class="changelog-list">
+      {APP_CHANGELOG.map(([ver, summary, items]) => (
+        <section key={ver} class="changelog-item">
+          <h3><b>{ver}</b> <span>— {summary}</span></h3>
+          <ul>
+            {items.map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+        </section>
+      ))}
+    </div>
+    <footer><button class="main" onClick={onClose}>Close</button></footer>
+  </Modal>;
+}
+
+export function AdminPanel({ onClose, teams = [] }) {
+  const u = user.use();
+  const myProfPath = u ? `users/${u.uid}/profile/main` : null;
+  const myProf = useDoc(myProfPath);
+  const myAppRole = myProf?.appRole || 'member';
+  const [customUid, setCustomUid] = useState('');
+  const [customRole, setCustomRole] = useState('leader');
+
+  const setAppRole = attempt(async (uid, role, name = '') => {
+    const path = `users/${uid}/profile/main`;
+    const cur = await db.get(path).catch(() => null);
+    await db.set(path, { ...(cur || {}), appRole: role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true });
+    toast(`Updated role to ${role === 'super_admin' ? 'Super Admin' : role === 'leader' ? 'Leader' : 'Member'}`);
+  });
+
+  // Deduplicate members across all teams the admin belongs to
+  const memberMap = new Map();
+  for (const t of teams || []) {
+    for (const [uid, info] of Object.entries(t.members || {})) {
+      if (!memberMap.has(uid)) memberMap.set(uid, { uid, name: info?.name || 'Member', teamRole: info?.role || 'member' });
+    }
+  }
+  const members = [...memberMap.values()];
+
+  return <Modal title="Super Admin controls" onClose={onClose} wide>
+    <p class="quiet">Manage app-level roles: <b>Super Admin</b> (full controls), <b>Leader</b> (can lead sets & live sync), and <b>Member</b>.</p>
+    {myAppRole !== 'super_admin' && (
+      <div class="hint col" style="margin-bottom:12px">
+        <p>Your account is currently set as <b>{myAppRole}</b>. If you are the church app owner, claim Super Admin on this profile.</p>
+        <button class="main self" onClick={() => u && setAppRole(u.uid, 'super_admin', u.name)}>Claim Super Admin</button>
+      </div>
+    )}
+    <section class="col">
+      <h3>Team members</h3>
+      {!members.length ? <p class="quiet">No team members found yet. Invite members from the Band tab.</p> : (
+        <ul class="list admin-list">
+          {members.map(m => (
+            <li key={m.uid} class="item">
+              <span class="names"><b>{m.name}{m.uid === u?.uid ? ' (you)' : ''}</b><small>{m.uid.slice(0, 10)}…</small></span>
+              <div class="row tight">
+                <button class="plain" onClick={() => setAppRole(m.uid, 'leader', m.name)}>Leader</button>
+                <button class="plain" onClick={() => setAppRole(m.uid, 'member', m.name)}>Member</button>
+                <button class="plain" onClick={() => setAppRole(m.uid, 'super_admin', m.name)}>Admin</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+    <section class="col" style="margin-top:12px">
+      <h3>Assign role by User ID</h3>
+      <div class="row tight">
+        <input class="grow" value={customUid} onInput={e => setCustomUid(e.target.value)} placeholder="Firebase UID" />
+        <select value={customRole} onChange={e => setCustomRole(e.target.value)}>
+          <option value="leader">Leader</option>
+          <option value="member">Member</option>
+          <option value="super_admin">Super Admin</option>
+        </select>
+        <button class="main" disabled={!customUid.trim()} onClick={() => { setAppRole(customUid.trim(), customRole); setCustomUid(''); }}>Assign</button>
+      </div>
+    </section>
+    <footer><button onClick={onClose}>Done</button></footer>
   </Modal>;
 }

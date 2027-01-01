@@ -225,7 +225,7 @@ dialog,dialog.wide,dialog.full{width:100vw;margin:auto 0 0;border-radius:26px 26
 [data-theme=dark] .sky .slat-hill .hw3,[data-theme=oled] .sky .slat-hill .hw3,.service.night .sky .slat-hill .hw3{fill:#bb834a}
 [data-theme=dark] .sky .slat-hill .hcross,[data-theme=oled] .sky .slat-hill .hcross,.service.night .sky .slat-hill .hcross{fill:#fffdf6}
 
-.live-banner{width:100%;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent,#d49b35) 18%,var(--panel));border:1px solid color-mix(in srgb,var(--accent,#d49b35) 45%,transparent);color:var(--ink);font-size:.9rem;text-align:left;cursor:pointer;margin-bottom:12px}
+.live-banner{width:100%;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--butter) 18%,var(--panel));border:1px solid color-mix(in srgb,var(--butter) 45%,transparent);color:var(--ink);font-size:.9rem;text-align:left;cursor:pointer;margin-bottom:12px}
 .live-banner span{flex:1}
 .live-pulse{width:9px;height:9px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 4px #22c55e33;flex-shrink:0}
 
@@ -234,9 +234,9 @@ dialog,dialog.wide,dialog.full{width:100vw;margin:auto 0 0;border-radius:26px 26
 .mood-chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 6px;scrollbar-width:none}
 .mood-chips::-webkit-scrollbar{display:none}
 .mood-chips button{white-space:nowrap;font-size:.8rem;padding:5px 11px;border-radius:999px}
-.mood-chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.mood-chips button.on{background:var(--main);color:var(--on-main);border-color:var(--main)}
 
-.song-cue{margin:6px 0 10px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--panel) 86%,var(--accent,#d49b35) 14%);border:1px solid var(--line)}
+.song-cue{margin:6px 0 10px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--panel) 86%,var(--butter) 14%);border:1px solid var(--line)}
 .song-cue .cue-text{display:flex;align-items:center;gap:8px;margin:0;font-size:.88rem;flex:1}
 .song-cue .cue-edit{display:flex;gap:6px;flex-wrap:wrap}
 .song-cue .cue-edit input{flex:1;min-width:180px}
@@ -286,3 +286,18 @@ dialog,dialog.wide,dialog.full{width:100vw;margin:auto 0 0;border-radius:26px 26
 /* ---------- subtle credit banner ---------- */
 .tulpho-banner{text-align:center;font-size:.72rem;letter-spacing:.02em;color:var(--soft);opacity:.72;padding:10px 12px calc(18px + env(safe-area-inset-bottom,0px));user-select:none}
 @media(max-width:760px){.tulpho-banner{padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))}}
+
+/* ---------- v1.7.0 UI polish, changelog & admin ---------- */
+.songs-toolbar{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none;max-width:100%}
+.songs-toolbar::-webkit-scrollbar{display:none}
+.songs-toolbar button{flex:0 0 auto;min-height:36px;padding:5px 11px;font-size:.84rem}
+.tulpho-banner{display:flex;align-items:center;justify-content:center;gap:8px}
+.credit-btn{min-height:auto!important;padding:0!important;font-size:.72rem!important;font-weight:600;color:var(--link);opacity:.92}
+.changelog-list{display:grid;gap:14px;max-height:60vh;overflow-y:auto;padding-right:4px}
+.changelog-item h3{font-size:.95rem;margin-bottom:4px}
+.changelog-item h3 span{font-weight:500;color:var(--soft)}
+.changelog-item ul{margin:4px 0 0 18px;padding:0;display:grid;gap:3px;font-size:.88rem}
+.admin-list .item{gap:8px;flex-wrap:wrap}
+.admin-list .row.tight button{min-height:30px;padding:2px 8px;font-size:.8rem}
+.mood-chips button{border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:34px}
+.mood-chips button.on{background:var(--main);color:var(--on-main);border-color:var(--main)}
