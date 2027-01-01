@@ -204,6 +204,101 @@ function serveFile(filePath, pathname, req, res) {
   createReadStream(filePath).pipe(res);
 }
 
+// In-memory local relay for OBS Studio Browser Source (CEF) & LAN Phone Remotes (/remote).
+// Lets /booth talk instantaneously to OBS & phones even with zero internet or Firebase.
+const boothRooms = new Map();
+function getRoom(id) {
+  const safe = String(id || '').slice(0, 80);
+  if (!boothRooms.has(safe)) boothRooms.set(safe, { state: null, remotePin: '', sections: [], clients: new Set() });
+  return boothRooms.get(safe);
+}
+function broadcastRoom(room, payload) {
+  const msg = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const client of room.clients) {
+    try { client.write(msg); } catch { room.clients.delete(client); }
+  }
+}
+function readJsonBody(req, maxBytes = 262144) {
+  return new Promise((ok, no) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > maxBytes) { req.destroy(); no(new Error('Payload too large')); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { no(e); }
+    });
+    req.on('error', no);
+  });
+}
+
+async function handleBoothRelay(req, res, pathname) {
+  const m = pathname.match(/^\/api\/(booth-state|booth-stream|booth-cmd)\/([^/]+)$/);
+  if (!m) return false;
+  const [, kind, rawId] = m;
+  const id = rawId.replace(/[^A-Za-z0-9_-]/g, '');
+  if (!id) { res.statusCode = 400; res.end('Invalid id'); return true; }
+  const room = getRoom(id);
+
+  if (kind === 'booth-stream' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(': ok\n\n');
+    if (room.state) {
+      res.write(`data: ${JSON.stringify({ type: 'state', state: room.state, sections: room.sections })}\n\n`);
+    }
+    room.clients.add(res);
+    const ka = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 20000);
+    req.on('close', () => { clearInterval(ka); room.clients.delete(res); });
+    return true;
+  }
+
+  if (kind === 'booth-state' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      if (body.state && typeof body.state === 'object') room.state = body.state;
+      if (typeof body.remotePin === 'string' && body.remotePin) room.remotePin = body.remotePin.slice(0, 12);
+      if (Array.isArray(body.sections)) room.sections = body.sections.slice(0, 24);
+      broadcastRoom(room, { type: 'state', state: room.state, sections: room.sections });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end('{"error":"Invalid state payload"}');
+    }
+    return true;
+  }
+
+  if (kind === 'booth-cmd' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 16384);
+      const isWhisper = body.cmd === 'whisper';
+      if (!isWhisper && room.remotePin && String(body.pin || '') !== room.remotePin) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end('{"error":"Invalid remote PIN"}');
+        return true;
+      }
+      broadcastRoom(room, { type: isWhisper ? 'whisper' : 'cmd', ...body, stamp: Date.now() });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end('{"error":"Invalid command payload"}');
+    }
+    return true;
+  }
+
+  res.statusCode = 405;
+  res.end('Method Not Allowed');
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const hostHeader = req.headers.host || `localhost:${PORT}`;
@@ -214,6 +309,11 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 400;
       res.end('Bad Request');
       return;
+    }
+
+    if (pathname.startsWith('/api/booth-')) {
+      const handled = await handleBoothRelay(req, res, pathname);
+      if (handled) return;
     }
 
     if (pathname.startsWith('/api/')) {

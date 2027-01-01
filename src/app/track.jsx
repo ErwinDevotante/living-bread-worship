@@ -23,7 +23,7 @@ function upload(blob, params, onProgress) {
     x.send(blob);
   }));
 }
-// Files are { part: Blob }. Shared tracks go to the band's storage, the others stay in this browser.
+// Files are { part: Blob }. Shared tracks go to the team's storage, the others stay in this browser.
 async function keep(files, share, onProgress) {
   const names = Object.keys(files), stems = {};
   let group = share ? '' : crypto.randomUUID();
@@ -39,13 +39,19 @@ async function keep(files, share, onProgress) {
   if (!share) navigator.storage?.persist?.();
   return { stems, group };
 }
-// Every setlist of yours that holds this song keeps its own copy of the track. fn gives the new copy.
+// Every setlist across the church library that holds this song keeps its own copy of the track when managed by this user.
 async function eachSetlist(songId, fn) {
   const u = user.get();
-  const sets = await new Promise((ok, no) => { let off, done; off = db.watchList('setlists', { where: [['memberIds', 'array-contains', u.uid]] }, l => { if (done) return; done = true; ok(l); setTimeout(() => off?.()); }, no); });
+  if (!u) return;
+  const [roleDoc, adminDoc] = await Promise.all([
+    db.get(`roles/${u.uid}`).catch(() => null),
+    db.get('app/admin').catch(() => null),
+  ]);
+  const appRole = adminDoc?.superAdminUid === u.uid ? 'super_admin' : (roleDoc?.role || 'member');
+  const sets = await new Promise((ok, no) => { let off, done; off = db.watchList('setlists', { limit: 300 }, l => { if (done) return; done = true; ok(l || []); setTimeout(() => off?.()); }, no); });
   for (const s of sets) {
     const mine = (s.items || []).filter(i => i.songId === songId);
-    if (!mine.length || !['owner', 'editor'].includes(s.members[u.uid]?.role)) continue;
+    if (!mine.length || (!canManageRecord(s, u, appRole) && !['owner', 'editor'].includes(s.members?.[u.uid]?.role))) continue;
     const p = `setlists/${s.id}/private/tracks`, items = { ...((await db.get(p))?.items || {}) };
     for (const i of mine) { const v = fn(items[i.id], i); if (v) items[i.id] = v; else delete items[i.id]; }
     await db.set(p, { items });

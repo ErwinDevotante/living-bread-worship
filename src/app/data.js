@@ -61,15 +61,7 @@ export function useAppRole() {
 export function useDirectory() {
   const u = user.use();
   const list = useList(u ? 'directory' : null);
-  const byUid = {};
-  const byName = {};
-  for (const m of list || []) {
-    const id = m.uid || m.id;
-    if (!id) continue;
-    byUid[id] = { ...m, uid: id };
-    if (m.name) byName[String(m.name).trim().toLowerCase()] = { ...m, uid: id };
-  }
-  return { list: list || [], byUid, byName, ready: list !== undefined };
+  return (list || []).filter(m => m && (m.uid || m.id)).map(m => ({ ...m, id: m.id || m.uid, uid: m.uid || m.id }));
 }
 
 export async function createSong(data) {

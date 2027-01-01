@@ -10,7 +10,9 @@ import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme,
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
-import { Finder, Show } from './extras.jsx';
+import { Finder } from './extras.jsx';
+import { BoothPage } from './booth.jsx';
+import { ObsPage, ProjectorPage, RemotePage } from './booth-display.jsx';
 import { ChangelogModal } from './qol.jsx';
 import { openPins, refreshPins } from './pins.js';
 import { ensureMainTeam, syncDirectory } from './data.js';
@@ -39,7 +41,18 @@ function App() {
   const needOnboard = u && profile !== undefined && !profile?.role && !onboardDismiss && !localStorage.getItem('livingbread:onboarded:' + u.uid);
   let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
   const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
-  useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : '', a === 'show' ? 'showing' : ''].join(' '); }, [focus, a]);
+  const fullChrome = ['booth', 'show', 'obs', 'remote'].includes(a);
+  useEffect(() => {
+    const cls = [
+      focus ? 'focus' : '',
+      a === 'perform' ? 'stage' : '',
+      a === 'show' ? 'showing' : '',
+      a === 'booth' ? 'booth-mode' : '',
+      a === 'obs' ? 'obs-mode' : '',
+      a === 'remote' ? 'remote-mode' : '',
+    ].filter(Boolean).join(' ');
+    document.body.className = cls;
+  }, [focus, a]);
   useEffect(() => { if (['signin', 'settings', 'midi'].includes(a)) { panel.set(a); go('/', true); } }, [a]);
   useEffect(() => {
     if (a !== 'band') return;
@@ -57,18 +70,24 @@ function App() {
   useEffect(() => { if (a !== 'add' || u === undefined) return; const x = new URLSearchParams(location.search), text = [x.get('title'), x.get('text')].filter(Boolean).join('\n'), many = /\n/.test(x.get('text') || ''); go('/songs', true); openAdd(many ? { text } : { q: (x.get('title') || x.get('text') || '').replace(/https?:\S+/g, '').replace(/\s*(chords?|lyrics|tabs?)\b.*$/i, '').trim() }); }, [a, u === undefined]);
   const need = ['team', 'band', 'join', 'split'].includes(a) || c === 'edit';
   let page;
-  if (u === undefined) page = <Loading />;
+  if (a === 'obs' && b) page = <ObsPage key={b} id={b} />;
+  else if (a === 'show' && b) page = <ProjectorPage key={b} id={b} itemId={c} />;
+  else if (a === 'remote' && b) page = <RemotePage key={b} id={b} />;
+  else if (u === undefined) page = <Loading />;
   else if (need && !u) page = <div class="empty"><h1>Sign in to continue</h1><p>{a === 'join' ? 'You\'ve been invited. Sign in or create an account to join.' : 'This part is for the worship team.'}</p><button class="main big" onClick={() => panel.set('signin')}>Sign in</button></div>;
   else if (!a || ['signin', 'settings', 'midi'].includes(a)) page = <P.Home />;
   else if (a === 'songs') page = !b ? <P.Songs key={u?.uid} /> : <P.SongPage key={b} id={b} editing={c === 'edit'} />;
   else if (a === 'split' && b) page = <SplitPage id={b} />;
   else if (a === 'setlists') page = b ? <P.SetlistPage key={b} id={b} /> : <P.Setlists key={u?.uid} />;
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
-  else if (a === 'show' && b) page = <Show key={b} id={b} itemId={c} />;
+  else if (a === 'booth' && b) page = <BoothPage key={b} id={b} />;
   else if (a === 'storage') page = <StoragePage />;
   else if (a === 'team' || a === 'band') page = <P.Band tab={a === 'team' ? (b || 'chat') : 'chat'} />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;
+  if (fullChrome) {
+    return <><Guard path={path}>{page}</Guard><Confirm /><Toasts /></>;
+  }
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
@@ -76,7 +95,7 @@ function App() {
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
-    {!focus && a !== 'show' && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button></footer>}
+    {!focus && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button></footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}{win === 'changelog' && <ChangelogModal onClose={shut} />}
     {(needOnboard || editProf) && <ProfileSetup profile={profile} editing={editProf} onDone={() => { setOnboardDismiss(true); profileModal.set(false); }} />}
     <SessionWatcher /><OtherDevicesPrompt /><Confirm /><Toasts /></>;
@@ -90,7 +109,11 @@ addEventListener('unhandledrejection', e => {
   if (/dynamically imported module|Importing a module script failed/i.test(m) && !sessionStorage.livingbreadReloaded) { sessionStorage.livingbreadReloaded = 1; location.reload(); return; }
   if (e.reason?.name === 'QuotaExceededError') toast('This device is out of storage space. Free some up in Preferences.', true);
 });
-addEventListener('keydown', e => { if (document.querySelector('dialog[open]')) return; if (((e.metaKey || e.ctrlKey) && e.key === 'k') || (e.key === '/' && !e.target.closest?.('input,textarea,select'))) { e.preventDefault(); if (user.get()) panel.set('find'); } });
+addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  if (document.body.classList.contains('booth-mode') || document.body.classList.contains('showing') || document.body.classList.contains('obs-mode') || document.body.classList.contains('remote-mode')) return;
+  if (((e.metaKey || e.ctrlKey) && e.key === 'k') || (e.key === '/' && !e.target.closest?.('input,textarea,select'))) { e.preventDefault(); if (user.get()) panel.set('find'); }
+});
 (async () => {
   let c; // remembered, so the app opens without a connection
   try { c = await api('/config'); localStorage.setItem('livingbread:config', JSON.stringify(c)); }

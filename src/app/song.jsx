@@ -12,6 +12,7 @@ import { arrange, easyCapo, fitTrack } from './flow.js';
 import { PAD_PRESETS, pad } from './audio/pad.js';
 import { SongNotesBox, VoiceMemoBox } from './qol.jsx';
 import { chordFunction, vocalComfortBadge } from './qol-utils.js';
+import { subscribeBoothChannel, subscribeLocalRelay } from './booth-sync.js';
 
 const tape = name => /chorus|refrain|hook/i.test(name) ? 'pink' : /pre/i.test(name) ? 'orange' : /verse/i.test(name) ? 'blue' : /bridge/i.test(name) ? 'green' : 'violet';
 
@@ -139,7 +140,7 @@ function Wave({ track, onSeek }) {
 }
 
 /* ---------- the song view, used by song pages and setlists ---------- */
-export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onKey, live, title, sub, back, menu = [], action, note, next }) {
+export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSplit, onKey, live, title, sub, back, menu = [], action, note, next }) {
   const p = prefs.use();
   useTick(engine, ['state', 'load']);
   // One service can play the parts in its own order. The recording is matched to that order.
@@ -319,6 +320,33 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
     if (!c?.cue || !c?.cueStamp || Date.now() - c.cueStamp > 10000) return;
     showCueBanner(c.cue);
   }, [live?.at?.cueStamp]);
+  // Silent booth-to-stage whisper banner (strictly stage-only; never rendered on /show or /obs)
+  const [whisper, setWhisper] = useState(null);
+  const lastWhisperStamp = useRef(0);
+  const handleWhisper = (text, stamp, from) => {
+    const ts = Number(stamp || 0);
+    if (!text) { setWhisper(null); return; }
+    if (ts && ts <= lastWhisperStamp.current) return;
+    lastWhisperStamp.current = ts || Date.now();
+    setWhisper({ text: String(text), from: from || 'Booth', at: lastWhisperStamp.current });
+  };
+  useEffect(() => {
+    if (!setId) return;
+    const offChan = subscribeBoothChannel(setId, msg => {
+      if (msg?.type === 'whisper') handleWhisper(msg.whisper, msg.whisperStamp, msg.whisperFrom);
+    });
+    const offRelay = subscribeLocalRelay(setId, msg => {
+      if (msg?.type === 'whisper') handleWhisper(msg.whisper, msg.whisperStamp, msg.whisperFrom);
+    });
+    return () => { offChan(); offRelay(); };
+  }, [setId]);
+  useEffect(() => {
+    const st = live?.whisperStamp ?? live?.at?.whisperStamp;
+    if (!st) return;
+    const txt = live?.whisper ?? live?.at?.whisper;
+    const from = live?.whisperFrom ?? live?.at?.whisperFrom;
+    if (Date.now() - st < 120000) handleWhisper(txt, st, from);
+  }, [live?.whisperStamp, live?.at?.whisperStamp]);
   const pads = usePad(p);
   useEffect(() => {
     if (!('mediaSession' in navigator) || !song) return;
@@ -408,7 +436,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
       <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
     </>}{padRow}</>;
-  return <article class="song">{stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
+  return <article class="song">{whisper && <div class="stage-whisper" role="status" aria-live="polite"><span><b>{whisper.from}:</b> {whisper.text}</span><button type="button" class="plain" aria-label="Dismiss whisper" onClick={() => setWhisper(null)}>Dismiss ×</button></div>}{stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
       <button aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button><button onClick={() => setOpen('view')}><Icon n="view" />View</button>{action}

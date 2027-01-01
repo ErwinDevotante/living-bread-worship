@@ -4,6 +4,7 @@ import { detectKey, detectTempo, toMono } from '../audio/analysis.js';
 import { STEM_ORDER, audio, offline } from '../audio/engine.js';
 import { clock, layoutSections, parseChart } from '../music.js';
 import { Choice, Icon, Link, Loading, api, go, toast, useDoc, user } from '../ui.jsx';
+import { canManageRecord } from '../worship-utils.js';
 
 const ACCEPT = 'audio/*,.mp3,.wav,.m4a,.mp4,.aac,.flac,.ogg';
 const ext = n => n.split('.').pop().toLowerCase();
@@ -21,7 +22,7 @@ function upload(blob, params, onProgress) {
     x.send(blob);
   }));
 }
-// Files are { part: Blob }. Shared tracks go to the band's storage, the others stay in this browser.
+// Files are { part: Blob }. Shared tracks go to the team's storage, the others stay in this browser.
 async function store(files, share, onProgress) {
   const names = Object.keys(files), stems = {};
   let group = share ? '' : crypto.randomUUID();
@@ -38,10 +39,15 @@ async function attach(song, track, old) {
   const u = user.get(), id = newId(), { ...t } = track;
   await db.set('tracks/' + id, { ...t, ownerId: u.uid, songId: song.id, createdAt: Date.now() });
   await db.update('songs/' + song.id, { trackId: id, duration: Math.round(track.duration || song.duration || 0), ...(!song.bpm && track.bpm ? { bpm: Math.round(track.bpm) } : {}) });
-  const sets = await new Promise(ok => { let off; off = db.watchList('setlists', { where: [['memberIds', 'array-contains', u.uid]] }, l => { ok(l); setTimeout(() => off?.()); }); });
+  const [roleDoc, adminDoc] = await Promise.all([
+    db.get(`roles/${u.uid}`).catch(() => null),
+    db.get('app/admin').catch(() => null),
+  ]);
+  const appRole = adminDoc?.superAdminUid === u.uid ? 'super_admin' : (roleDoc?.role || 'member');
+  const sets = await new Promise(ok => { let off, done; off = db.watchList('setlists', { limit: 300 }, l => { if (done) return; done = true; ok(l || []); setTimeout(() => off?.()); }); });
   for (const s of sets) {
     const mine = (s.items || []).filter(i => i.songId === song.id);
-    if (!mine.length || !['owner', 'editor'].includes(s.members[u.uid]?.role)) continue;
+    if (!mine.length || (!canManageRecord(s, u, appRole) && !['owner', 'editor'].includes(s.members?.[u.uid]?.role))) continue;
     const p = `setlists/${s.id}/private/tracks`, had = await db.get(p);
     await db.set(p, { items: { ...(had?.items || {}), ...Object.fromEntries(mine.map(i => [i.id, { ...t, id, key: song.key || i.key }])) } });
   }
@@ -110,8 +116,8 @@ export function SplitPage({ id }) {
         info = { ...(detectTempo(await toMono(beat), 11025) || { bpm: 100, offset: 0 }), heardKey: detectKey(await toMono(await dec(find(names.includes('piano') ? 'piano' : 'other'))), 11025).key, duration: beat.duration };
         files = Object.fromEntries(own.map(s => [s.part, s.file]));
       }
-      say(share ? 'Sharing with the band' : 'Saving on this device', 0);
-      const saved = await store(files, share, at => say(share ? 'Sharing with the band' : 'Saving on this device', at));
+      say(share ? 'Sharing with the team' : 'Saving on this device', 0);
+      const saved = await store(files, share, at => say(share ? 'Sharing with the team' : 'Saving on this device', at));
       await attach(song, { title: file?.name || 'Own parts', ...info, ...saved, state: 'done', sections: layoutSections(parseChart(song.chart), info.duration, info.offset || 0) }, old);
       setStage({ name: 'done' }); setTimeout(leave, 900);
     } catch (e) { console.error(e); setErr(e.message); setStage(null); }
@@ -137,7 +143,7 @@ export function SplitPage({ id }) {
       <p>Use this for multitracks you own, or parts you split somewhere else. Choose all the files at once.</p>
       <input type="file" multiple accept={ACCEPT} aria-label="Part files" onChange={e => setOwn([...e.target.files].map(f => ({ file: f, part: guess(f.name) })))} />
       <ul class="sections">{own.map((s, i) => <li key={s.file.name}><span class="grow">{s.file.name}</span><select value={s.part} aria-label={`Part for ${s.file.name}`} onChange={e => setOwn(l => l.map((x, j) => (j === i ? { ...x, part: e.target.value } : x)))}>{STEM_ORDER.map(n => <option>{n}</option>)}</select></li>)}</ul></>}
-    <label class="switch"><input type="checkbox" checked={share} disabled={!use?.allowed} onChange={e => setShare(e.target.checked)} /><span><b>Share with the band</b><small>{use?.allowed ? `Everyone in your setlists can play it. ${size(use.limit - use.used)} of free space left; this needs about ${size(need * 4.5)}.` : 'Your account can\'t share yet, so this stays on your device. Whoever runs the app can add your email.'}</small></span></label>
+    <label class="switch"><input type="checkbox" checked={share} disabled={!use?.allowed} onChange={e => setShare(e.target.checked)} /><span><b>Share with the team</b><small>{use?.allowed ? `Everyone in your setlists can play it. ${size(use.limit - use.used)} of free space left; this needs about ${size(need * 4.5)}.` : 'Your account can\'t share yet, so this stays on your device. Whoever runs the app can add your email.'}</small></span></label>
     {err && <p class="bad" role="alert">{err}</p>}
     <button class="main big" disabled={way === 'split' ? !file : !own.length} onClick={run}>{way === 'split' ? 'Split the song' : 'Add the parts'}</button>
   </div>;
