@@ -17,7 +17,7 @@ import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
 import { profileModal } from './onboarding.jsx';
 import { ActiveDevicesSection, removeSession } from './sessions.jsx';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
-import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Modal, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, useNet, user } from './ui.jsx';
+import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, useNet, user } from './ui.jsx';
 
 const has = (s, q) => `${s.title} ${s.artist} ${(s.tags || []).join(' ')} ${s.genre || ''}`.toLowerCase().includes(q.toLowerCase());
 const mins = items => Math.round((items || []).reduce((a, s) => a + (s.duration || 240), 0) / 60);

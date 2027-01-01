@@ -73,7 +73,6 @@ export async function createSong(data) {
   return db.add('songs', {
     ownerId: u.uid,
     ownerName: u.name,
-    title,
     artist: '',
     key: '',
     bpm: null,
@@ -86,7 +85,6 @@ export async function createSong(data) {
     chart: '',
     youtube: '',
     artwork: '',
-    topic,
     public: true,
     ratings: {},
     trackId: null,

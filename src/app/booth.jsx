@@ -84,7 +84,7 @@ function buildSongSectionData(item, maxLines = 4, bilingual = false) {
 export function BoothPage({ id }) {
   const u = user.use();
   const { set } = useSet(id);
-  const allSongs = useList(u ? 'songs' : null, { limit: 400 });
+  const allSongs = useList('songs', u ? { limit: 400 } : { where: [['public', '==', true]], limit: 300 });
   const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
 
   // Run-of-show queue (songs + verses + announcements + countdown + pdf + ppt_handoff)
@@ -150,28 +150,39 @@ export function BoothPage({ id }) {
 
   // Load initial libraries & run-of-show
   useEffect(() => {
+    let alive = true;
+    let screenDet = null;
+    const onScreenChange = () => getScreenInfo().then(inf => { if (alive) setScreenInfo(inf); });
     listBibles().then(l => {
+      if (!alive) return;
       setBibles(l);
       if (l.length && !bibleId) setBibleId(l[0].id);
     });
-    listPdfDecks().then(setPdfDecks);
+    listPdfDecks().then(l => { if (alive) setPdfDecks(l); });
     const offInstall = subscribeInstallReady(setInstallReady);
     getScreenInfo().then(info => {
+      if (!alive) return;
       setScreenInfo(info);
       if (info.details) {
-        const onChange = () => getScreenInfo().then(setScreenInfo);
-        info.details.addEventListener('screenschange', onChange);
+        screenDet = info.details;
+        screenDet.addEventListener('screenschange', onScreenChange);
       }
     });
     const pt = setInterval(() => setProjOpen(isProjectorOpen()), 1500);
-    return () => { offInstall(); clearInterval(pt); };
+    return () => {
+      alive = false;
+      offInstall();
+      clearInterval(pt);
+      screenDet?.removeEventListener('screenschange', onScreenChange);
+    };
   }, []);
 
   // Load saved Run-of-Show and merge any newly added setlist songs cleanly
   useEffect(() => {
-    if (!set?.id || rosLoaded) return;
-    loadRunOfShow(set.id).then(saved => {
-      const setItems = (set.items || []).map(it => ({
+    if (set === undefined || rosLoaded) return;
+    const targetId = set?.id || id;
+    loadRunOfShow(targetId).then(saved => {
+      const setItems = (set?.items || []).map(it => ({
         id: it.id,
         kind: 'song',
         title: it.title,
@@ -194,7 +205,7 @@ export function BoothPage({ id }) {
       }
       setRosLoaded(true);
     });
-  }, [set?.id, rosLoaded]);
+  }, [set, id, rosLoaded]);
 
   // Persist Run-of-Show locally
   useEffect(() => {
@@ -302,6 +313,12 @@ export function BoothPage({ id }) {
     }
     return [];
   }, [activeItem, songData]);
+
+  useEffect(() => {
+    if (activeSlides.length > 0 && slideIdx >= activeSlides.length) {
+      setSlideIdx(activeSlides.length - 1);
+    }
+  }, [activeItem?.id, activeSlides.length, slideIdx]);
 
   const safeSlideIdx = Math.min(slideIdx, Math.max(0, activeSlides.length - 1));
   const curSlide = activeSlides[safeSlideIdx] || null;
@@ -447,7 +464,7 @@ export function BoothPage({ id }) {
         cmdRef.current({ type: 'cmd', ...cloudLive.remoteCmd });
       }
     }
-  }, [cloudLive?.cueStamp, cloudLive?.itemId, cloudLive?.remoteCmd?.stamp]);
+  }, [cloudLive?.cueStamp, cloudLive?.itemId, cloudLive?.remoteCmd?.stamp, ros.length]);
 
   // Keyboard shortcuts (ignored while typing inside inputs!)
   const keyRef = useRef();
@@ -1064,11 +1081,13 @@ export function BoothPage({ id }) {
       {qrOpen && (
         <Modal title="Phone Booth Remote" onClose={() => setQrOpen(false)}>
           <p class="quiet">Scan with your phone to control Next, Prev, Clear, Black, Logo, and sections away from the booth.</p>
-          <div class="qrbox">
+          <div class="qr-wrap">
             <QR text={remoteUrl} />
-            <p class="lbw-pin-line">Pairing PIN: <b>{remotePin}</b></p>
-            <button type="button" onClick={async () => { await navigator.clipboard?.writeText(remoteUrl).catch(() => {}); toast('Remote link copied'); }}>Copy Remote Link</button>
           </div>
+          <p class="center quiet lbw-pin-line">Pairing PIN: <b>{remotePin}</b></p>
+          <footer>
+            <button type="button" class="main" onClick={async () => { await navigator.clipboard?.writeText(remoteUrl).catch(() => {}); toast('Remote link copied'); }}>Copy Remote Link</button>
+          </footer>
         </Modal>
       )}
 
@@ -1098,17 +1117,17 @@ function AddRosModal({ kind, onClose, onAdd }) {
   return (
     <Modal title={kind === 'countdown' ? 'Add Countdown Timer' : kind === 'ppt' ? 'Add PowerPoint Handoff' : 'Add Announcement Slide'} onClose={onClose}>
       <form onSubmit={submit}>
-        <label><span>Title</span><input value={title} onInput={e => setTitle(e.target.value)} required /></label>
+        <label class="field"><span>Title</span><input value={title} onInput={e => setTitle(e.target.value)} required /></label>
         {kind === 'countdown' && (
           <>
-            <label><span>Minutes</span><input type="number" min="1" max="120" value={mins} onInput={e => setMins(Number(e.target.value) || 5)} /></label>
-            <label><span>Subtitle (optional)</span><input value={body} placeholder="e.g. Sunday Morning Worship" onInput={e => setBody(e.target.value)} /></label>
+            <label class="field"><span>Minutes</span><input type="number" min="1" max="120" value={mins} onInput={e => setMins(Number(e.target.value) || 5)} /></label>
+            <label class="field"><span>Subtitle (optional)</span><input value={body} placeholder="e.g. Sunday Morning Worship" onInput={e => setBody(e.target.value)} /></label>
           </>
         )}
         {kind === 'announce' && (
           <>
-            <label><span>Lines (one per line)</span><textarea rows="4" value={body} placeholder="Midweek Prayer — Wednesday 7:00 PM&#10;Youth Fellowship — Saturday 4:00 PM" onInput={e => setBody(e.target.value)} /></label>
-            <label><span>Footer</span><input value={footer} onInput={e => setFooter(e.target.value)} /></label>
+            <label class="field"><span>Lines (one per line)</span><textarea rows="4" value={body} placeholder="Midweek Prayer — Wednesday 7:00 PM&#10;Youth Fellowship — Saturday 4:00 PM" onInput={e => setBody(e.target.value)} /></label>
+            <label class="field"><span>Footer</span><input value={footer} onInput={e => setFooter(e.target.value)} /></label>
           </>
         )}
         {kind === 'ppt' && (

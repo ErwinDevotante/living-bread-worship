@@ -333,15 +333,20 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   useEffect(() => {
     if (!setId) return;
     const offChan = subscribeBoothChannel(setId, msg => {
-      if (msg?.type === 'whisper') handleWhisper(msg.whisper, msg.whisperStamp, msg.whisperFrom);
+      if (msg?.type === 'whisper') handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
     });
     const offRelay = subscribeLocalRelay(setId, msg => {
-      if (msg?.type === 'whisper') handleWhisper(msg.whisper, msg.whisperStamp, msg.whisperFrom);
+      if (msg?.type === 'whisper') handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
     });
     return () => { offChan(); offRelay(); };
   }, [setId]);
   useEffect(() => {
     const st = live?.whisperStamp ?? live?.at?.whisperStamp;
+    if (st === 0 && lastWhisperStamp.current > 0) {
+      lastWhisperStamp.current = 0;
+      setWhisper(null);
+      return;
+    }
     if (!st) return;
     const txt = live?.whisper ?? live?.at?.whisper;
     const from = live?.whisperFrom ?? live?.at?.whisperFrom;
