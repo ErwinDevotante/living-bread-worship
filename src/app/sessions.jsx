@@ -1,11 +1,34 @@
 // Multi-device session watcher, prompt modal, and active devices list.
 import { useEffect } from 'preact/hooks';
 import { auth, db, isLocal } from './store.js';
-import { Modal, attempt, store, toast, useDoc, useList, user } from './ui.jsx';
+import { Modal, attempt, store, toast, useDoc, useList, usePath, user } from './ui.jsx';
 import { HEARTBEAT_MS, SESSION_WINDOW_MS, activeOtherSessions, agoLabel, deviceLabel, shouldSignOutFromRevoke } from './sessions-utils.js';
 
 export const sessionPrompt = store(null);
-const dismissed = new Set();
+
+const keepKey = uid => `livingbread:keepDevices:${uid}`;
+function loadKept(uid) {
+  if (!uid) return {};
+  try { return JSON.parse(localStorage.getItem(keepKey(uid)) || '{}') || {}; } catch { return {}; }
+}
+function saveKept(uid, others) {
+  if (!uid) return;
+  try {
+    const map = loadKept(uid);
+    for (const s of others || []) {
+      if (s?.deviceId) map[s.deviceId] = s.startedAt || 1;
+    }
+    localStorage.setItem(keepKey(uid), JSON.stringify(map));
+  } catch {}
+}
+function clearKept(uid) {
+  if (!uid) return;
+  try { localStorage.removeItem(keepKey(uid)); } catch {}
+}
+function isKept(uid, others) {
+  const map = loadKept(uid);
+  return (others || []).every(s => s?.deviceId && map[s.deviceId] && map[s.deviceId] === (s.startedAt || 1));
+}
 
 export function getDeviceId() {
   try {
@@ -57,6 +80,7 @@ export async function signOutOtherDevices(u, others = []) {
   await Promise.all(targets.map(s => removeSession(u, s.deviceId)));
   const now = Date.now();
   await db.set(`users/${u.uid}/profile/main`, { revokeBefore: now, updatedAt: now }, { merge: true }).catch(() => {});
+  clearKept(u.uid);
   try { sessionStorage.setItem('livingbread:sessionStart', String(now + 1)); } catch {}
   await touchSession(u, now + 1);
   return targets.length;
@@ -70,15 +94,35 @@ export function SessionWatcher() {
 
   useEffect(() => {
     if (!u?.uid) { sessionPrompt.set(null); return; }
+    let leaving = false;
     touchSession(u, getSessionStart());
     const beat = () => {
       if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        leaving = false;
         touchSession(u, getSessionStart());
       }
     };
+    const show = () => {
+      leaving = false;
+      if (navigator.onLine !== false) touchSession(u, getSessionStart());
+    };
+    const leave = e => {
+      if (leaving || (e?.type === 'pagehide' && e.persisted)) return;
+      leaving = true;
+      removeSession(u);
+    };
     const timer = setInterval(beat, HEARTBEAT_MS);
     document.addEventListener('visibilitychange', beat);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', beat); };
+    addEventListener('pageshow', show);
+    addEventListener('pagehide', leave);
+    addEventListener('beforeunload', leave);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', beat);
+      removeEventListener('pageshow', show);
+      removeEventListener('pagehide', leave);
+      removeEventListener('beforeunload', leave);
+    };
   }, [u?.uid]);
 
   useEffect(() => {
@@ -93,9 +137,9 @@ export function SessionWatcher() {
   useEffect(() => {
     if (!u?.uid || !sessions) return;
     const others = activeOtherSessions(sessions, myId);
-    if (!others.length) { sessionPrompt.set(null); return; }
-    const key = others.map(s => s.deviceId).sort().join(',');
-    if (!dismissed.has(key)) sessionPrompt.set({ others, key });
+    if (!others.length || isKept(u.uid, others)) { sessionPrompt.set(null); return; }
+    const key = others.map(s => `${s.deviceId}:${s.startedAt || 1}`).sort().join(',');
+    sessionPrompt.set({ others, key });
   }, [u?.uid, sessions, myId]);
 
   return null;
@@ -104,15 +148,15 @@ export function SessionWatcher() {
 export function OtherDevicesPrompt() {
   const u = user.use();
   const data = sessionPrompt.use();
-  if (!u || !data?.others?.length) return null;
+  const path = usePath();
+  if (!u || !data?.others?.length || /^\/(perform|show)(\/|$)/.test(path)) return null;
 
   const keepBoth = () => {
-    dismissed.add(data.key);
+    saveKept(u.uid, data.others);
     sessionPrompt.set(null);
   };
   const signOutOthers = attempt(async () => {
     await signOutOtherDevices(u, data.others);
-    dismissed.add(data.key);
     sessionPrompt.set(null);
     toast('Signed out other devices.');
   });
