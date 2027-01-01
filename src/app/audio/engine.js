@@ -38,7 +38,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 class Engine extends EventTarget {
   id = null; stems = []; duration = 0; playing = false; rate = 1; semitones = 0; loop = null;
-  #base = 0; #t0 = 0; #stretch = false; #timer; #token = 0; #moving = null; #resume = false;
+  #base = 0; #t0 = 0; #stretch = false; #timer; #fader; #token = 0; #moving = null; #resume = false;
 
   setMonoCheck(on) {
     if (!this.outPan) return;
@@ -162,7 +162,26 @@ class Engine extends EventTarget {
       }
     }
   }
+  fadeOut(sec = 4) {
+    if (!this.playing || !this.out) { this.pause(); return; }
+    const c = audio(), dur = Math.max(0.5, Math.min(10, Number(sec) || 4));
+    clearInterval(this.#fader);
+    this.out.gain.cancelScheduledValues(c.currentTime);
+    this.out.gain.setValueAtTime(Math.max(0.0001, this.out.gain.value), c.currentTime);
+    this.out.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+    this.#emit('state');
+    this.#fader = setTimeout(() => {
+      this.pause();
+      if (this.out) {
+        this.out.gain.cancelScheduledValues(c.currentTime);
+        this.out.gain.setValueAtTime(1, c.currentTime);
+      }
+      this.#emit('state');
+    }, dur * 1000 + 80);
+  }
   pause() {
+    clearTimeout(this.#fader);
+    if (this.out) { try { this.out.gain.cancelScheduledValues(audio().currentTime); this.out.gain.value = 1; } catch {} }
     if (!this.playing) return;
     this.#base = this.position;
     this.playing = false;

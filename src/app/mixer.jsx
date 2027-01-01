@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { engine } from './audio/engine.js';
 import { click } from './audio/click.js';
-import { prefs, setPref, useTick } from './ui.jsx';
+import { testChannel } from './audio/test-tone.js';
+import { prefs, setPref, toast, useTick } from './ui.jsx';
 
 export const cap = s => s[0].toUpperCase() + s.slice(1);
 export const saveMix = id => { engine.applyMix(); try { localStorage.setItem('livingbread:mix:' + id, JSON.stringify(engine.getMix())); } catch { /* storage full, the mix still works */ } };
@@ -37,6 +38,24 @@ export function Mixer({ trackId, clicking, onClick }) {
     <div class="row quick tech">
       <button aria-pressed={!!p.monoCheck} onClick={() => { const next = !p.monoCheck; setPref({ monoCheck: next }); engine.setMonoCheck(next); }}>Mono check</button>
       <button aria-pressed={p.limiter !== false} onClick={() => { const next = p.limiter === false; setPref({ limiter: next }); engine.setLimiter(next); }}>Safety limiter</button>
+      <button onClick={() => { engine.fadeOut(4); toast('Fading out over 4s…'); }}>Fade out</button>
+      <button onClick={() => { testChannel('left'); toast('Testing Left (Click)'); }}>Test L</button>
+      <button onClick={() => { testChannel('right'); toast('Testing Right (Track)'); }}>Test R</button>
+      <button onClick={() => {
+        const now = performance.now();
+        const arr = (window.__lbTap = (window.__lbTap || []).filter(t => now - t < 2500));
+        arr.push(now);
+        if (arr.length >= 2) {
+          const avg = (arr.at(-1) - arr[0]) / (arr.length - 1);
+          const bpm = Math.max(40, Math.min(220, Math.round(60000 / avg)));
+          click.set({ bpm });
+          toast(`Click synced: ${bpm} BPM`);
+        }
+      }}>Tap BPM</button>
+      <label class="inline-opt">Click <select value={p.clickStyle || 'sine'} onChange={e => { const v = e.target.value; setPref({ clickStyle: v }); click.set({ style: v }); }}>
+        <option value="sine">Sine</option><option value="woodblock">Woodblock</option><option value="rimshot">Rimshot</option><option value="shaker">Shaker</option>
+      </select></label>
+      <label class="inline-opt">Nudge {p.clickNudgeMs || 0}ms <input type="range" min="-100" max="100" step="5" value={p.clickNudgeMs || 0} onInput={e => { const v = +e.target.value; setPref({ clickNudgeMs: v }); click.set({ nudgeMs: v }); }} /></label>
     </div>
     <div class="board">{engine.stems.map(s => <Channel key={trackId + s.name} s={s} pan={pan} onChange={change} />)}
       <div class="chan click" role="group" aria-label="Click"><button class="m on" aria-pressed={clicking} onClick={onClick}>{clicking ? 'On' : 'Off'}</button><span /><Fader label="Click volume" value={p.clickVolume} home={0.6} onInput={v => setPref({ clickVolume: Math.min(1.25, v) })} />{pan && <span class="pan" />}<b>Click</b></div>

@@ -8,7 +8,9 @@ import { ACTIONS, connectMidi, midi } from './midi.js';
 import { Chart, SongView } from './song.jsx';
 import { InstallCard } from './tools.jsx';
 import { Arrange, FirstSteps, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
-import { BandStrip, SlatCross, StageBand } from './stage-art.jsx';
+import { BandStrip, StageBand } from './stage-art.jsx';
+import { AvailabilityPanel, CopySetlistButton, DuplicateFinder, FeedbackModal, LiveBanner, QuickMoodChips, RestedReport, SetlistQRModal, TemplatePicker } from './qol.jsx';
+import { keyChangedFromHistory, pivotChord, validatePrefsBackup } from './qol-utils.js';
 import { arrange } from './flow.js';
 import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
@@ -33,7 +35,8 @@ export function Home() {
   const soon = sets.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)), next = soon[0], items = next?.items || [], late = partOfDay();
   const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   return <div class="page home"><div class="titlebar"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
-    <section class={'service ' + late}><Sky at={late} /><SlatCross class="hero-cross" id="home" />
+    <LiveBanner sets={sets} />
+    <section class={'service ' + late}><Sky at={late} />
       <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
       {items.length > 0 && <ol class="hymnboard" aria-label="Songs for this service">{items.slice(0, items.length > 6 ? 5 : 6).map((i, n) => <li key={i.id}><Link to={`/perform/${next.id}/${i.id}`}><i>{n + 1}</i><b>{i.title}</b><span>{i.key || '?'}</span></Link></li>)}{items.length > 6 && <li><Link to={'/setlists/' + next.id}><b>and {items.length - 5} more</b><Icon n="next" /></Link></li>}</ol>}
       <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div>
@@ -47,7 +50,7 @@ export function Home() {
     <section><div class="titlebar"><h2>{p.showPractice ? 'Practice' : 'Recent songs'}</h2><Link to="/songs">All songs</Link></div>{seen.length ? <ul class="tiles">{seen.map(s => <li key={s.id}><Link to={'/songs/' + s.id}><Art src={s.artwork} title={s.title} /><span class="names"><b>{s.title}</b><span>{s.artist}</span></span>{s.key && <span class="keytag">{s.key}</span>}</Link></li>)}</ul> : <p class="quiet">Songs you open will show up here.</p>}</section>
     <div class="home-stage-accent" aria-hidden="true"><BandStrip /></div>
     <Verse />
-    {making && <NewSetlist onClose={() => setMaking(false)} />}</div>;
+    {making && <NewSetlist onClose={() => setMaking(false)} />}{tplOpen && <TemplatePicker onClose={() => setTplOpen(false)} />}</div>;
 }
 function ReadyCard({ set }) { const r = useReady(set), of = set.items.length; return <button class="minicard" onClick={() => go('/setlists/' + set.id)}><Ring n={r.n} of={of} /><span class="names"><b>{r.n === of ? 'Ready to go' : 'My practice'}</b><span class="wrap">{r.n === of ? 'You know every song' : 'Mark the songs you know'}</span></span></button>; }
 function SaveBox({ set, onClose }) { const tracks = useDoc(`setlists/${set.id}/private/tracks`); return tracks === undefined ? null : <SaveOffline set={set} tracks={tracks} onClose={onClose} />; }
@@ -61,20 +64,23 @@ const delSong = attempt(async s => {
 });
 export function Songs() {
   const u = user.use(), [q, setQ] = useState(''), [tab, setTab] = useState(u ? 'mine' : 'community'), [sort, setSort] = useState('new'), [lang, setLang] = useState(''), [tag, setTag] = useState('');
-  const [stats, setStats] = useState(false), sets = useSets(), sung = useMemo(() => { const m = {}; for (const s of sets || []) if (s.date && s.date <= today()) for (const i of s.items || []) if (i.songId && !(m[i.songId] > s.date)) m[i.songId] = s.date; return m; }, [sets]);
+  const [stats, setStats] = useState(false), [showDups, setShowDups] = useState(false), [showRested, setShowRested] = useState(false), sets = useSets(), sung = useMemo(() => { const m = {}; for (const s of sets || []) if (s.date && s.date <= today()) for (const i of s.items || []) if (i.songId && !(m[i.songId] > s.date)) m[i.songId] = s.date; return m; }, [sets]);
   const mine = useList(u && 'songs', { where: [['ownerId', '==', u?.uid]] }), saved = useList(u && `users/${u.uid}/saved`), shared = useList('songs', { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
   const pools = { mine, saved, community: shared?.filter(s => s.ownerId !== u?.uid) }, all = pools[tab];
   const tags = [...new Set((all || []).flatMap(s => [...(s.tags || []), s.genre].filter(Boolean)))].sort();
   const list = (all || []).filter(s => has(s, q) && (!lang || s.language === lang) && (!tag || s.tags?.includes(tag) || s.genre === tag)).sort({ new: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0), az: (a, b) => a.title.localeCompare(b.title), rating: (a, b) => rating(b).avg - rating(a).avg || rating(b).n - rating(a).n, popular: (a, b) => rating(b).n - rating(a).n, rest: (a, b) => (sung[a.id] || '').localeCompare(sung[b.id] || '') }[sort]);
   const n = k => { const c = pools[k]?.filter(s => has(s, q)).length; return c ? ` ${c}` : ''; }, add = () => openAdd({ q });
-  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="row"><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />What we sing</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
+  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="row"><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />What we sing</button>}{tab === 'mine' && <button onClick={() => setShowRested(true)}>Rested</button>}{tab === 'mine' && <button onClick={() => setShowDups(true)}>Duplicates</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
     <label class="searchbox"><Icon n="search" /><input id="find" type="search" placeholder="Search by title, artist or tag" aria-label="Search songs" value={q} onInput={e => setQ(e.target.value)} /></label>
+    <QuickMoodChips value={tag} onChange={setTag} />
     <div class="titlebar"><Tabs label="Which songs" value={tab} onChange={t => { setTab(t); setTag(''); setSort(x => (x === 'az' ? x : 'new')); }} items={[['mine', 'Yours' + n('mine'), !u], ['saved', 'Saved' + n('saved'), !u], ['community', 'Community' + n('community')]]} />
       <div class="row filters">{tags.length > 0 && <select aria-label="Tag or genre" value={tag} onChange={e => setTag(e.target.value)}><option value="">All tags</option>{tags.map(t => <option>{t}</option>)}</select>}{tab === 'community' && <select aria-label="Language" value={lang} onChange={e => setLang(e.target.value)}><option value="">All languages</option>{LANGS.map(l => <option>{l}</option>)}</select>}<select aria-label="Sort" value={sort} onChange={e => setSort(e.target.value)}><option value="new">Newest</option><option value="az">A to Z</option>{tab === 'mine' && <option value="rest">Not sung lately</option>}{tab === 'community' && <><option value="popular">Most rated</option><option value="rating">Top rated</option></>}</select></div></div>
     {all === undefined ? <Loading /> : list.length ? <ul class="list">{list.slice(0, 200).map(s => <SongRow s={s} sung={sung[s.id]} key={s.id}>{tab === 'mine' && s.trackId && <span class="tag">Track</span>}{tab === 'mine' ? <Menu label={`More for ${s.title}`} items={[['edit', 'Edit', () => go(`/songs/${s.id}/edit`)], ['trash', 'Delete', () => delSong(s), true]]} /> : tab === 'saved' ? <Menu label={`More for ${s.title}`} items={[['x', 'Remove from saved', attempt(() => db.del(`users/${u.uid}/saved/${s.id}`))]]} /> : null}</SongRow>)}</ul>
       : q || tag || lang ? <Empty title="No songs match">{tab === 'mine' && q && <button class="main" onClick={add}>Add "{q}"</button>}</Empty>
         : <Empty title={{ mine: 'Add your first song', saved: 'Nothing saved yet', community: 'No shared chords yet' }[tab]}><p>{{ mine: 'Find it on Google, paste the chords, or open a PDF.', saved: 'Save a community song and it will be here.', community: 'Open one of your songs, choose Edit, and publish it to share the chords.' }[tab]}</p>{tab === 'mine' && <button class="main" onClick={add}>Add a song</button>}</Empty>}
     {stats && <Insights sets={sets} songs={mine} onClose={() => setStats(false)} />}
+    {showDups && <DuplicateFinder songs={mine} onClose={() => setShowDups(false)} />}
+    {showRested && <RestedReport songs={mine} sets={sets} onClose={() => setShowRested(false)} />}
   </div>;
 }
 export function SongPage({ id, editing }) {
@@ -117,11 +123,11 @@ function AddToSetlist({ song, track, onClose }) {
 }
 const SetRow = ({ s }) => { const kept = pins.use()[s.id]; return <li class="item"><Link class="hit" to={'/setlists/' + s.id}><span class="date" aria-hidden="true">{s.date ? <><b>{+s.date.slice(8)}</b><small>{new Date(s.date + 'T12:00').toLocaleDateString(undefined, { month: 'short' })}</small></> : <Icon n="list" />}</span><span class="names"><b>{s.title}</b><span><span class="phoneonly">{(s.items || []).length > 0 && `${s.items.length} song${s.items.length === 1 ? '' : 's'}: `}</span>{(s.items || []).slice(0, 4).map(i => i.title).join(', ') || 'No songs yet'}</span></span></Link><span class="facts wideonly">{(s.items || []).length} song{(s.items || []).length === 1 ? '' : 's'}, about {mins(s.items)} min</span>{kept && <span class="keptmark" title="Saved on this device"><Icon n="saved" /></span>}</li>; };
 export function Setlists() {
-  const u = user.use(), [tab, setTab] = useState(u ? 'mine' : 'public'), [q, setQ] = useState(''), [sort, setSort] = useState('new'), [making, setMaking] = useState(false);
+  const u = user.use(), [tab, setTab] = useState(u ? 'mine' : 'public'), [q, setQ] = useState(''), [sort, setSort] = useState('new'), [making, setMaking] = useState(false), [tplOpen, setTplOpen] = useState(false);
   const mine = useSets(), pub = useList(tab === 'public' ? 'setlists' : null, { where: [['public', '==', true]], order: ['createdAt', 'desc'], limit: 200 });
   const all = tab === 'mine' ? mine : pub;
   const l = (all || []).filter(s => `${s.title} ${(s.items || []).map(i => i.title).join(' ')}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => (sort === 'az' ? a.title.localeCompare(b.title) : (b.createdAt - a.createdAt) * (sort === 'new' ? 1 : -1)));
-  return <div class="page"><div class="titlebar"><h1>Setlists</h1><button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div>
+  return <div class="page"><div class="titlebar"><h1>Setlists</h1><div class="row"><button onClick={() => needUser() && setTplOpen(true)}>Template</button><button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div></div>
     <Tabs label="Setlists" value={tab} onChange={setTab} items={[['mine', 'Yours', !u], ['public', 'Public']]} />
     <div class="row stackrow"><label class="searchbox grow"><Icon n="search" /><input type="search" aria-label="Search setlists or songs" placeholder="Search setlists or songs" value={q} onInput={e => setQ(e.target.value)} /></label><Choice label="Sort" value={sort} onChange={setSort} items={[['new', 'By date'], ['old', 'Oldest'], ['az', 'A to Z']]} /></div>
     {all === undefined ? <Loading /> : !l.length ? <Empty title={q ? 'No setlists match' : 'No setlists yet'}><p>{!q && 'Make one for the next service, then add songs to it.'}</p></Empty> : tab === 'mine' && sort === 'new' && !q
@@ -137,7 +143,7 @@ const Invite = ({ kind, id }) => {
 export function SetlistPage({ id }) {
   const u = user.use(), { set, tracks, copy } = useSet(id), role = set?.members?.[u?.uid]?.role, editor = !copy && (role === 'owner' || role === 'editor'), kept = pins.use()[id], saving = pinning.use()[id];
   const live = useDoc(role && !copy ? 'live/' + id : null);
-  const [box, setBox] = useState(null), [q, setQ] = useState(''), [note, setNote] = useState(null), [edit, setEdit] = useState(null), [order, setOrder] = useState(null), [drag, setDrag] = useState(null), list = useRef();
+  const allSetsForHist = useSets(), [box, setBox] = useState(null), [q, setQ] = useState(''), [note, setNote] = useState(null), [edit, setEdit] = useState(null), [order, setOrder] = useState(null), [drag, setDrag] = useState(null), list = useRef();
   useEffect(() => { here.set(editor ? id : null); return () => here.set(null); }, [id, editor]);
   if (set === undefined) return <Loading />;
   if (!set) return <Missing what="setlist" />;
@@ -161,14 +167,14 @@ export function SetlistPage({ id }) {
   const rekey = (it, k) => attempt(() => putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, it.key ? M.semitonesBetween(it.key, k) : 0, k) } : x)), `changed ${it.title} to ${k}`))();
   return <div class="page setlist"><div class="titlebar"><div><button class="plain" onClick={() => go('/setlists')}><Icon n="back" />Setlists</button><h1>{set.title}</h1><p class="quiet">{day(set.date)}. {items.length} song{items.length === 1 ? '' : 's'}, about {mins(items)} min. By {set.ownerName}.</p></div>
     <div class="row noprint">{items.length > 0 && <button class={'main big' + (isLive ? ' islive' : '')} onClick={() => go(`/perform/${id}/${(isLive && live.itemId) || items[0].id}`)}><Icon n="play" />{isLive ? `Join ${live.name}, live now` : 'Start'}</button>}
-      {role && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
+      <CopySetlistButton set={set} /><button onClick={() => setBox('qr')}>QR</button>{role && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
 {role && <button class={kept ? 'kept' : ''} onClick={() => setBox('offline')}><Icon n={kept ? 'saved' : 'download'} />{saving != null ? `Saving, ${Math.round(saving * 100)}%` : kept ? 'Saved' : 'Save offline'}</button>}
       <Menu items={[items.length > 0 && ['tv', 'Show the words on a screen', () => go(`/show/${id}/${items[0].id}`)], ['share', 'Send as a message', () => share(set.title, asText(set))], set.date && ['cal', 'Add to calendar', () => toCalendar(set)], ['print', 'Print the list', () => print()], items.length > 0 && ['book', 'Print all the charts', () => setBox('book')], u && ['copy', 'Make a copy', attempt(() => duplicate(set))], editor && ['gear', 'Settings', () => setBox('settings')], role && ['clock', 'Edit logs', () => setBox('logs')]]} /></div></div>
     {copy && <p class="hint">You're seeing the copy saved on this device. Changes need a connection.</p>}
     {items.length > 6 && <label class="searchbox noprint"><Icon n="search" /><input type="search" aria-label="Search this setlist" placeholder="Search this setlist" value={q} onInput={e => setQ(e.target.value)} /></label>}
     {shown.length ? <ol class={'list numbered' + (drag ? ' dragging' : '')} ref={list}>{shown.map(it => { const i = items.indexOf(it); return <li class={'item' + (drag?.i === i ? ' lifted' : '')} key={it.id} style={slide(i)}>
       {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
-      <span class="facts">{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
+      <span class="facts">{(() => { const chg = keyChangedFromHistory(it.songId, it.key, allSetsForHist || [], id); return chg ? <span class="tag warn" title={`Previously sung in ${chg.key} on ${chg.date}`}>Was {chg.key}</span> : null; })()}{(() => { const pv = i > 0 ? pivotChord(items[i - 1]?.key, it.key) : null; return pv ? <span class="pivot-tip wideonly" title={pv}>Pivot</span> : null; })()}{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
       {editor ? <><select class="keytag" aria-label={`Key for ${it.title}`} value={it.key} onChange={e => rekey(it, e.target.value)}>{!it.key && <option value="">Key</option>}{(M.isMinor(it.key) ? M.MINOR_KEYS : M.KEYS).map(k => <option>{k}</option>)}</select>
         <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]]} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
       : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <><p>Add songs you have, or make a new one right here.</p><div class="row"><button class="main" onClick={() => setBox('songs')}>Add songs</button><button onClick={() => openAdd({ setId: id })}>New song</button></div></>}</Empty>}
@@ -177,6 +183,7 @@ export function SetlistPage({ id }) {
     {!q && <Flow set={set} />}
     <Playing set={set} editor={editor} role={role} />
     {order && <Arrange set={set} item={order} onClose={() => setOrder(null)} />}
+    {box === 'qr' && <SetlistQRModal set={set} onClose={shut} />}
     {box === 'offline' && <SaveOffline set={set} tracks={tracks} onClose={shut} />}
     {box === 'book' && <Book set={set} onClose={shut} />}
     {edit && <EditItem set={set} item={edit} onClose={() => setEdit(null)} />}
@@ -249,7 +256,8 @@ function Members({ doc, path, roles }) {
 const session = sessionStorage.livingbreadSession ??= newId();
 export function Perform({ id, itemId }) {
   const u = user.use(), { set, tracks, copy } = useSet(id), role = set?.members?.[u?.uid]?.role, editor = !copy && (role === 'owner' || role === 'editor');
-  const live = useDoc(role && !copy ? 'live/' + id : null), [order, setOrder] = useState(false), [away, setAway] = useState(false), [edit, setEdit] = useState(null);
+  const live = useDoc(role && !copy ? 'live/' + id : null), netOn = useNet(), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [order, setOrder] = useState(false), [away, setAway] = useState(false), [edit, setEdit] = useState(null);
+  useEffect(() => { const t = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 15000); return () => clearInterval(t); }, []);
   const on = live?.active && Date.now() - live.stamp < 6 * 3600e3, leading = on && live.session === session, following = on && !leading && !away;
   const items = set?.items || [], i = Math.max(0, items.findIndex(x => x.id === itemId)), it = items[i], last = useRef({});
   const send = useRef(); send.current = attempt(p => { last.current = { ...last.current, ...p }; return db.set('live/' + id, { active: true, session, uid: u.uid, name: u.name, itemId: it.id, ...last.current, stamp: Date.now() }); });
@@ -271,7 +279,7 @@ export function Perform({ id, itemId }) {
   const stop = attempt(() => db.update('live/' + id, { active: false, stamp: Date.now() }));
   const onTrack = attempt(async p => { const t = tracks?.items?.[it.id]; if (t) await db.update(`setlists/${id}/private/tracks`, { ['items.' + it.id]: { ...t, ...p } }); });
   const t = tracks?.items?.[it.id];
-  return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" onClick={() => go('/setlists/' + id)} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
+  return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" onClick={() => go('/setlists/' + id)} /><i class={`sync-dot ${!netOn ? 'red' : on ? 'green' : 'amber'}`} title={!netOn ? 'Offline' : on ? 'Live synced' : 'Standby'} />{prefs.get().showClock !== false && <span class="stage-clock">{clock}</span>}{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
     <div class="pick"><IconBtn n="back" label="Previous song" disabled={i === 0 || following} onClick={() => open(i - 1)} /><select aria-label="Song" value={it.id} disabled={following} onChange={e => go(`/perform/${id}/${e.target.value}`)}>{items.map((x, n) => <option value={x.id}>{n + 1}. {x.title}</option>)}</select><IconBtn n="next" label="Next song" disabled={i === items.length - 1 || following} onClick={() => open(i + 1)} /></div>
     <div class="row">{leading ? <><b class="livedot">You're leading</b><button onClick={stop}>Stop</button></> : on ? <><b class="livedot">{away ? `${live.name} is leading` : `Following ${live.name}`}</b><button onClick={() => setAway(!away)}>{away ? 'Follow' : 'Look around'}</button>{editor && <button onClick={() => send.current({ section: 0 })}>Lead instead</button>}</> : editor && <button class="main" onClick={() => { setAway(false); send.current({ section: 0 }); }}><Icon n="live" /><span>Lead<span class="wideonly"> the band</span></span></button>}</div></nav>
     <SongView key={it.id} song={it} track={t} canEdit={editor} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)], ['tv', 'Show the words on a screen', () => go(`/show/${id}/${it.id}`)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
@@ -349,6 +357,8 @@ export function Settings({ onClose }) {
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="slider">App text size <output>{Math.round((p.uiScale ?? 1) * 100)}%</output><input type="range" min="0.85" max="1.3" step="0.05" value={p.uiScale ?? 1} onInput={e => setPref({ uiScale: +e.target.value })} /></label>
       {u && <button class="self" onClick={() => { localStorage.removeItem('livingbread:onboarded:' + u.uid); onClose(); location.reload(); }}>Edit my role & profile</button>}
+      {u && <button class="self" onClick={() => setAvail(true)}>Can't serve dates</button>}
+      <button class="self" onClick={() => setFb(true)}>Feedback / bug report</button>
       {u && !isLocal && u.verified === false && <div class="hint col"><p>Your email isn't confirmed yet. You can use the app, but sharing backing tracks needs it. Look in your spam folder too.</p><button class="self" onClick={attempt(async () => { await auth.verify(); toast('Confirmation email sent'); })}>Send the email again</button></div>}
       {u && !isLocal && <button class="self" onClick={attempt(async () => { await auth.signOut(); onClose(); go('/'); })}>Sign out</button>}</>}
     {tab === 'playing' && <><div class="grid2"><div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div><div class="field"><span>Hear the chords: beats on each</span><Choice label="Beats" value={p.chordBeats} onChange={chordBeats => setPref({ chordBeats })} items={[[1, '1'], [2, '2'], [4, '4']]} /></div></div>
@@ -359,11 +369,14 @@ export function Settings({ onClose }) {
       <label class="switch"><input type="checkbox" checked={p.mono} onChange={e => setPref({ mono: e.target.checked })} /><span><b>Light playback</b><small>Uses half the memory. Best left on for phones.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.showPractice} onChange={e => setPref({ showPractice: e.target.checked })} /><span><b>Show practice tools</b><small>Shows "My practice" checklists and speed-building controls.</small></span></label>
       <label class="switch"><input type="checkbox" checked={p.flash} onChange={e => setPref({ flash: e.target.checked })} /><span><b>Flash the screen edge on the beat</b><small>See the click without hearing it. It runs whenever the click is on.</small></span></label>
+      <label class="switch"><input type="checkbox" checked={!!p.chordColors} onChange={e => setPref({ chordColors: e.target.checked })} /><span><b>Color-code chord functions</b><small>Subtle pastel highlights for I, IV, V, and vi chords.</small></span></label>
+      <label class="switch"><input type="checkbox" checked={!!p.collapseRepeats} onChange={e => setPref({ collapseRepeats: e.target.checked })} /><span><b>Collapse repeated sections</b><small>Condense duplicate Chorus/Verse blocks on small screens.</small></span></label>
+      <label class="switch"><input type="checkbox" checked={p.showClock !== false} onChange={e => setPref({ showClock: e.target.checked })} /><span><b>Show clock in Perform header</b><small>Subtle stage clock for keeping transitions tight.</small></span></label>
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The band has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}
-      {u && <div class="field"><span>Your songs</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /></div><small>Backups hold words, chords and details, not backing tracks.</small></div>}
+      {u && <div class="field"><span>Your songs</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-prefs', prefs: prefs.get() }, null, 1)], { type: 'application/json' })); a.download = 'Living Bread Worship preferences.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }}>Export prefs</button><button onClick={() => prefPick.current.click()}>Import prefs</button><input ref={prefPick} hidden type="file" accept=".json" onChange={attempt(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const j = JSON.parse(await f.text()); const clean = validatePrefsBackup(j?.prefs || j); if (!clean || !Object.keys(clean).length) throw new Error('Invalid preferences file.'); setPref(clean); toast('Preferences restored'); })} /></div><small>Backups hold words, chords and details, not backing tracks.</small></div>}
       <div class="field"><span>This device</span><div class="row"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
-  </Modal>;
+  {avail && <AvailabilityPanel onClose={() => setAvail(false)} />}{fb && <FeedbackModal onClose={() => setFb(false)} />}</Modal>;
 }
 export function MidiPage({ onClose }) {
   const m = midi.use(), p = prefs.use();

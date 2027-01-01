@@ -2,7 +2,7 @@
 import { audio, engine } from './engine.js';
 
 class Click {
-  on = false; bpm = 120; beats = 4; offset = 0; grid = null; one = 0; volume = 0.6; pan = 0; follow = false;
+  on = false; bpm = 120; beats = 4; offset = 0; grid = null; one = 0; volume = 0.6; pan = 0; follow = false; style = 'sine'; nudgeMs = 0;
   #next = 0; #n = 0; #timer; #last = -1; #t0 = 0; listeners = new Set();
 
   set(p) { Object.assign(this, p); if (this.gain) { this.gain.gain.value = this.volume ** 2 * 1.4; this.panner.pan.value = this.pan; } }
@@ -12,8 +12,41 @@ class Click {
     return c;
   }
   #tick(t, accent) {
-    const c = this.#out(), o = c.createOscillator(), g = c.createGain();
-    t = Math.max(t, c.currentTime);
+    const c = this.#out();
+    const shift = Math.max(-0.1, Math.min(0.1, (Number(this.nudgeMs) || 0) / 1000));
+    t = Math.max(t + shift, c.currentTime);
+    const st = this.style || 'sine';
+    if (st === 'shaker') {
+      const len = Math.floor(c.sampleRate * 0.045);
+      const b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 1.8;
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = b; f.type = 'highpass'; f.frequency.value = accent ? 5200 : 3800;
+      g.gain.setValueAtTime(accent ? 0.95 : 0.48, t);
+      s.connect(f).connect(g).connect(this.gain); s.start(t); s.stop(t + 0.05);
+      return;
+    }
+    const o = c.createOscillator(), g = c.createGain();
+    if (st === 'woodblock') {
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(accent ? 1280 : 880, t);
+      o.frequency.exponentialRampToValueAtTime(accent ? 980 : 690, t + 0.032);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(accent ? 1.15 : 0.72, t + 0.0015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.042);
+      o.connect(g).connect(this.gain); o.start(t); o.stop(t + 0.05);
+      return;
+    }
+    if (st === 'rimshot') {
+      o.type = 'square';
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = accent ? 1900 : 1400; f.Q.value = 3;
+      o.frequency.setValueAtTime(accent ? 640 : 480, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(accent ? 1.1 : 0.7, t + 0.001);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+      o.connect(f).connect(g).connect(this.gain); o.start(t); o.stop(t + 0.04);
+      return;
+    }
     o.frequency.value = accent ? 1760 : 1175;
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(accent ? 1 : 0.6, t + 0.002);

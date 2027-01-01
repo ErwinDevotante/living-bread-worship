@@ -7,6 +7,7 @@ import { day, putItems, today } from './data.js';
 import { audioSize, pin, pinning, pins, unpin, useSet, useSets } from './pins.js';
 import { db, isLocal } from './store.js';
 import { size } from './track.jsx';
+import { pad } from './audio/pad.js';
 import { Art, Choice, Empty, Icon, IconBtn, Link, Loading, Modal, attempt, go, panel, prefs, setPref, toast, useDoc, useList, useNet, user } from './ui.jsx';
 
 /* ---------- the sky behind the next service ---------- */
@@ -18,7 +19,30 @@ export function Sky({ at = partOfDay() }) {
     <g class="glow1"><circle cx={sun[0]} cy={sun[1]} r="50" /><circle cx={sun[0]} cy={sun[1]} r="33" /></g><circle class="orb" cx={sun[0]} cy={sun[1]} r="18" />
     {at !== 'night' && <g class="clouds"><path d="M246 30q3-10 13-8 5-9 14-5 10-2 11 8 7 1 6 7h-42q-6-1-2-2z" /></g>}
     <path class="hill h1" d="M0 156C80 120 160 150 230 146S320 118 345 124 400 140 400 140V200H0z" /><path class="hill h2" d="M0 176Q90 150 190 166T400 154V200H0z" />
-    <g class="onhill"><path d="M334 78h7v13h13v7h-13v28h-7V98h-13v-7h13z" /></g><path class="hill h3" d="M120 200Q250 160 400 178V200z" />
+    <g class="onhill slat-hill" transform="translate(310 56) scale(0.56)">
+      <defs>
+        <clipPath id={`hill-slat-${at}`}>
+          {Array.from({ length: 24 }, (_, i) => {
+            const x = [4, 7, 2, 6, 3, 8, 2, 5, 7, 3, 6, 2, 5, 8, 3, 6, 2, 7, 4, 8, 3, 6, 2, 5][i];
+            const w = [86, 84, 88, 82, 87, 81, 89, 85, 83, 88, 84, 87, 86, 81, 88, 84, 89, 83, 86, 82, 88, 85, 87, 84][i];
+            return <rect key={i} x={x} y={i * 5.2 + 2} width={w} height="4.4" rx="0.6" />;
+          })}
+        </clipPath>
+      </defs>
+      <g>
+        {Array.from({ length: 24 }, (_, i) => {
+          const x = [4, 7, 2, 6, 3, 8, 2, 5, 7, 3, 6, 2, 5, 8, 3, 6, 2, 7, 4, 8, 3, 6, 2, 5][i];
+          const w = [86, 84, 88, 82, 87, 81, 89, 85, 83, 88, 84, 87, 86, 81, 88, 84, 89, 83, 86, 82, 88, 85, 87, 84][i];
+          return <rect key={i} class={`hw${i % 4}`} x={x} y={i * 5.2 + 2} width={w} height="4.4" rx="0.6" />;
+        })}
+      </g>
+      <g clip-path={`url(#hill-slat-${at})`}>
+        <rect class="hcross" x="45" y="14" width="10" height="114" rx="1" />
+        <rect class="hcross" x="23" y="42" width="54" height="10" rx="1" />
+      </g>
+      <rect class="hcross-glow" x="44" y="13" width="12" height="116" rx="2" opacity="0.24" />
+      <rect class="hcross-glow" x="22" y="41" width="56" height="12" rx="2" opacity="0.24" />
+    </g><path class="hill h3" d="M120 200Q250 160 400 178V200z" />
   </svg>;
 }
 
@@ -100,7 +124,15 @@ export function SaveOffline({ set, tracks, onClose }) {
 export function Finder({ onClose, onAdd }) {
   const u = user.use(), [q, setQ] = useState(''), [i, setI] = useState(0), songs = useList(u && 'songs', { where: [['ownerId', '==', u?.uid]] }), sets = useSets();
   const flat = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), hit = (...f) => flat(q).split(/\s+/).every(w => f.some(x => flat(x).includes(w)));
-  const pages = [['Tuner and metronome', 'tune', () => panel.set('tools')], ['Preferences', 'gear', () => panel.set('settings')], ['Messages', 'users', () => go('/band')], ['All setlists', 'list', () => go('/setlists')]];
+  const pages = [
+    ['Toggle drone pad', 'pad', () => { if (pad.on) pad.stop(); else pad.play(pad.root ?? 0); toast(pad.on ? 'Drone pad on' : 'Drone pad off'); }, 'Command'],
+    ['Saved tracks & storage', 'saved', () => go('/storage'), 'Page'],
+    ['Add a new song', 'plus', () => onAdd?.(''), 'Command'],
+    ['Tuner and metronome', 'tune', () => panel.set('tools'), 'Tool'],
+    ['Preferences', 'gear', () => panel.set('settings'), 'Settings'],
+    ['Team & messages', 'users', () => go('/band'), 'Page'],
+    ['All setlists', 'list', () => go('/setlists'), 'Page'],
+  ];
   // Words from inside a song count too, so a line you remember is enough.
   const found = [...(songs || []).filter(s => hit(s.title, s.artist, ...(s.tags || []))).map(s => [s.title, 'music', () => go('/songs/' + s.id), s.artist || 'Song', s.key]), ...(sets || []).filter(s => hit(s.title, day(s.date), s.date)).map(s => [s.title, 'list', () => go('/setlists/' + s.id), day(s.date)]), ...(q.trim().length > 3 ? (songs || []).filter(s => !hit(s.title, s.artist, ...(s.tags || [])) && flat(s.chart).replace(/\[[^\]]*\]/g, '').includes(flat(q.trim()))).map(s => [s.title, 'file', () => go('/songs/' + s.id), 'Found in the words']) : []), ...pages.filter(p => q && hit(p[0]))].slice(0, 30);
   const list = q.trim() ? found : [...(sets || []).filter(s => s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3).map(s => [s.title, 'list', () => go('/setlists/' + s.id), day(s.date)]), ...pages];
@@ -142,18 +174,23 @@ export function toCalendar(set) {
 const BACKS = [['night', 'Night'], ['dawn', 'Morning'], ['wood', 'Stage'], ['black', 'Black'], ['green', 'Green screen']];
 export function Show({ id, itemId }) {
   const { set, copy } = useSet(id), p = prefs.use(), u = user.use(), inside = !!set?.members?.[u?.uid], live = useDoc(inside && !copy ? 'live/' + id : null), items = set?.items || [], it = items.find(x => x.id === itemId) || items[0];
-  const list = useMemo(() => (it ? [{ title: it.title, lines: [] }, ...slides(arrange(M.parseChart(it.chart), it.order))] : []), [it?.id, it?.chart, it?.order]), [n, setN] = useState(0), [blank, setBlank] = useState(false), [busy, setBusy] = useState(true), rest = useRef();
+  const list = useMemo(() => (it ? [{ title: it.title, lines: [] }, ...slides(arrange(M.parseChart(it.chart), it.order))] : []), [it?.id, it?.chart, it?.order]), [n, setN] = useState(0), [blank, setBlank] = useState(false), [clearText, setClearText] = useState(false), [stageMode, setStageMode] = useState(false), [scripture, setScripture] = useState(null), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [busy, setBusy] = useState(true), rest = useRef();
+  useEffect(() => { const t = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 15000); return () => clearInterval(t); }, []);
   const on = live?.active && Date.now() - live.stamp < 6 * 3600e3, at = Math.min(n, list.length - 1), s = list[at], where = items.indexOf(it);
-  const song = (d, end) => { const x = items[where + d]; if (x) { go(`/show/${id}/${x.id}`, true); setN(end ? 999 : 0); } }, step = d => { setBlank(false); if (at + d < 0) song(-1, true); else if (at + d >= list.length) song(1); else setN(at + d); };
+  const song = (d, end) => { setScripture(null);  const x = items[where + d]; if (x) { go(`/show/${id}/${x.id}`, true); setN(end ? 999 : 0); } }, step = d => { setBlank(false); setClearText(false); setScripture(null); if (at + d < 0) song(-1, true); else if (at + d >= list.length) song(1); else setN(at + d); };
   // While someone leads the band, the screen follows them.
   useEffect(() => { if (!on || !items.some(x => x.id === live.itemId)) return; if (live.itemId !== it?.id) return go(`/show/${id}/${live.itemId}`, true); const l = live.line, all = list.map((x, i) => [x, i]).filter(([x]) => x.s === live.section), hit = l && l.s === live.section ? all.findLast(([x]) => x.from <= l.l) : all[0]; if (hit) { setN(hit[1]); setBlank(false); } }, [on, live?.itemId, live?.section, live?.line?.l, it?.id, list]);
   const wake = () => { setBusy(true); clearTimeout(rest.current); rest.current = setTimeout(() => setBusy(false), 2600); };
   useEffect(() => { wake(); let l; const f = () => document.visibilityState === 'visible' && navigator.wakeLock?.request('screen').then(x => { l = x; }).catch(() => {}); f(); document.addEventListener('visibilitychange', f); return () => { clearTimeout(rest.current); l?.release().catch(() => {}); document.removeEventListener('visibilitychange', f); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }; }, []);
-  const keys = useRef(); keys.current = e => { if (e.target.closest?.('select,input')) return; const d = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.key]; if (d) { e.preventDefault(); e.stopImmediatePropagation(); step(d); } else if (e.key === 'b' || e.key === 'B') setBlank(!blank); };
+  const keys = useRef(); keys.current = e => { if (e.target.closest?.('select,input')) return; const d = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.key]; if (d) { e.preventDefault(); e.stopImmediatePropagation(); step(d); } else if (e.key === 'b' || e.key === 'B') { setBlank(x => !x); setScripture(null); } else if (e.key === 'c' || e.key === 'C') { setClearText(x => !x); setScripture(null); } else if (e.key === 'm' || e.key === 'M') setStageMode(x => !x); };
   useEffect(() => { const f = e => keys.current(e); addEventListener('keydown', f, true); return () => removeEventListener('keydown', f, true); }, []);
   if (set === undefined) return <Loading />; if (!it) return <Empty title="There are no songs to show"><button onClick={() => go('/setlists/' + id)}>Back to the setlist</button></Empty>;
   return <div class={`show ${p.showBack}${busy ? '' : ' still'}`} onPointerMove={wake} onPointerDown={wake} onClick={e => { if (!e.target.closest('.showbar')) step(e.clientX < innerWidth * 0.3 ? -1 : 1); }}>
-    <div class="words" key={it.id + at} style={{ '--big': p.showSize }} aria-live="polite">{!blank && (s.lines.length ? s.lines.map((l, i) => <p key={i}>{l}</p>) : <h1>{s.title}</h1>)}</div>
+    <div class={`words fade-slide${stageMode ? ' stage-mon' : ''}`} key={scripture ? 'scr' + scripture.ref : it.id + at} style={{ '--big': p.showSize }} aria-live="polite">
+      {stageMode && <div class="mon-top"><span>{it.title}{it.key ? ` · ${it.key}` : ''}{it.bpm ? ` · ${it.bpm} BPM` : ''}</span><span>{clock}</span></div>}
+      {!blank && !clearText && (scripture ? <><p>{scripture.text}</p><small class="scr-ref">{scripture.ref}</small></> : (s.lines.length ? s.lines.map((l, i) => <p key={i}>{l}</p>) : <h1>{s.title}</h1>))}
+      {stageMode && !blank && !scripture && list[at + 1]?.lines?.length > 0 && <div class="mon-next"><small>NEXT</small><p>{list[at + 1].lines[0]}</p></div>}
+    </div>
     <div class="showbar"><IconBtn n="x" label="Close the words" onClick={() => go('/setlists/' + id)} /><select aria-label="Song" value={it.id} onChange={e => { go(`/show/${id}/${e.target.value}`, true); setN(0); }}>{items.map((x, i) => <option value={x.id}>{i + 1}. {x.title}</option>)}</select><span class="spot">{s.name || 'Title'}, {at + 1} of {list.length}</span>{on && <b class="livedot">Following {live.name}</b>}
-      <span class="grow" /><IconBtn n="back" label="Back" onClick={() => step(-1)} /><IconBtn n="next" label="Forward" onClick={() => step(1)} /><button aria-pressed={blank} onClick={() => setBlank(!blank)}>Blank</button><select aria-label="Background" value={p.showBack} onChange={e => setPref({ showBack: e.target.value })}>{BACKS.map(([k, t]) => <option value={k}>{t}</option>)}</select><IconBtn n="minus" label="Smaller words" onClick={() => setPref({ showSize: Math.max(0.5, +(p.showSize - 0.1).toFixed(1)) })} /><IconBtn n="plus" label="Bigger words" onClick={() => setPref({ showSize: Math.min(1.8, +(p.showSize + 0.1).toFixed(1)) })} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div></div>;
+      <span class="grow" /><IconBtn n="back" label="Back" onClick={() => step(-1)} /><IconBtn n="next" label="Forward" onClick={() => step(1)} /><button aria-pressed={stageMode} title="Stage monitor (M)" onClick={() => setStageMode(!stageMode)}>Stage</button><button aria-pressed={clearText} title="Clear text (C)" onClick={() => setClearText(!clearText)}>Clear</button><button aria-pressed={blank} title="Black screen (B)" onClick={() => setBlank(!blank)}>Black</button><button title="Insert scripture slide" onClick={() => { const ref = prompt('Scripture reference (e.g. Psalm 100:1-2)'); if (!ref) return; const text = prompt('Verse text'); if (text) { setScripture({ ref, text }); setBlank(false); setClearText(false); } }}>Verse</button><select aria-label="Background" value={p.showBack} onChange={e => setPref({ showBack: e.target.value })}>{BACKS.map(([k, t]) => <option value={k}>{t}</option>)}</select><IconBtn n="minus" label="Smaller words" onClick={() => setPref({ showSize: Math.max(0.5, +(p.showSize - 0.1).toFixed(1)) })} /><IconBtn n="plus" label="Bigger words" onClick={() => setPref({ showSize: Math.min(1.8, +(p.showSize + 0.1).toFixed(1)) })} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div></div>;
 }

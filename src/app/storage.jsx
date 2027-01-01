@@ -4,7 +4,7 @@ import { db } from './store.js';
 import { unpinAll } from './pins.js';
 import { size } from './track.jsx';
 import { BandStrip, SlatCross } from './stage-art.jsx';
-import { Empty, Icon, Link, Loading, api, attempt, confirmBox, toast, useList, user } from './ui.jsx';
+import { Empty, Icon, Link, Loading, api, attempt, confirmBox, prefs, setPref, toast, useList, user } from './ui.jsx';
 
 const MODEL_CACHE = 'livingbread-model';
 
@@ -222,6 +222,18 @@ export function StoragePage() {
             ) : (
               <p class="quiet">No device-only tracks right now. Tracks you split without sharing appear here so you can free space anytime.</p>
             )}
+          </section>
+
+          <section class="auto-clean-row">
+            <label class="row between">
+              <span><b>Auto-cleanup old offline copies</b><small style="display:block;color:var(--soft)">Never deletes device-only split tracks.</small></span>
+              <select value={prefs.use().autoCleanDays || 0} onChange={e => { setPref({ autoCleanDays: +e.target.value }); toast(+e.target.value ? `Auto-cleanup set to ${e.target.value} days` : 'Auto-cleanup off'); }}>
+                <option value="0">Off</option>
+                <option value="14">Older than 14 days</option>
+                <option value="30">Older than 30 days</option>
+                <option value="60">Older than 60 days</option>
+              </select>
+            </label>
           </section>
 
           <section>

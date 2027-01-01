@@ -10,6 +10,7 @@ import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
 import { Finder, Show } from './extras.jsx';
+import { PendingSyncBadge } from './qol.jsx';
 import { openPins, refreshPins } from './pins.js';
 
 const NAV = [['/', 'Home', /^\/$/, 'home'], ['/songs', 'Songs', /^\/(songs|split)/, 'music'], ['add', 'Add'], ['/setlists', 'Setlists', /^\/(setlists|perform)/, 'list'], ['/band', 'Band', /^\/band/, 'users']];
@@ -60,8 +61,10 @@ function App() {
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/band' && unread && <i class="dot" title="New messages" />}</Link>)}</nav>
       {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
+    <PendingSyncBadge />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the band.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
+    {!focus && a !== 'show' && <footer class="tulpho-banner" aria-label="Credit">made by Tulpho🤖</footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}
     {needOnboard && <ProfileSetup profile={profile} onDone={() => setOnboardDismiss(true)} />}
     <Confirm /><Toasts /></>;

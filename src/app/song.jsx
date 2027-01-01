@@ -10,6 +10,8 @@ import { Camera } from './camera.jsx';
 import { Timing } from './timing.jsx';
 import { arrange, easyCapo, fitTrack } from './flow.js';
 import { PAD_PRESETS, pad } from './audio/pad.js';
+import { SongNotesBox, VoiceMemoBox } from './qol.jsx';
+import { chordFunction, vocalComfortBadge } from './qol-utils.js';
 
 const tape = name => /chorus|refrain|hook/i.test(name) ? 'pink' : /pre/i.test(name) ? 'orange' : /verse/i.test(name) ? 'blue' : /bridge/i.test(name) ? 'green' : 'violet';
 
@@ -25,7 +27,7 @@ function words(segs) {
   }));
   return out.filter(w => w.length);
 }
-export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrument, font, active, line, sounding, onChord, onLine, lyricsOnly, columns }) {
+export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrument, font, active, line, sounding, onChord, onLine, lyricsOnly, columns, chordColors }) {
   const show = c => {
     if (!M.parseChord(c)) return c;
     const moved = M.transposeChord(c, shift, shownKey);
@@ -45,7 +47,7 @@ export function Chart({ chart, shift, songKey, shownKey, capo, notation, instrum
         return <p key={li} id={`line-${si}-${li}`} class={'line' + (chords ? ' chords' : '') + (line && line.s === si && line.l === li ? ' here' : '')} onClick={onLine && (e => !e.target.closest('button') && onLine(si, li))}>{words(l.segs).map((w, wi) => <span class="word" key={wi}>{(w.some(x => x.g?.chord) ? w : w.map(x => ({ ...x, bare: true }))).map(({ g, gi, text, bare }) => {
           const real = M.parseChord(g?.chord || '');
           return <span class="seg" key={gi}>{chords && !bare && (real
-            ? <button class={'chord' + (sounding === `${si}.${li}.${gi}` ? ' on' : '')} onClick={() => onChord?.(notation === 'numbers' ? M.transposeChord(g.chord, shift, shownKey) : show(g.chord))}>{part(show(g.chord))}</button>
+            ? <button class={'chord' + (chordColors ? (' fn-' + (chordFunction(show(g.chord), shownKey) || 'x')) : '') + (sounding === `${si}.${li}.${gi}` ? ' on' : '')} onClick={() => onChord?.(notation === 'numbers' ? M.transposeChord(g.chord, shift, shownKey) : show(g.chord))}>{part(show(g.chord))}</button>
             : <i class={g?.chord ? 'chord' : 'chord none'}>{g?.chord || '\u200b'}</i>)}{(text || l.segs.some(x => x.text.trim())) && <span>{text || '\u00a0'}</span>}</span>;
         })}</span>)}</p>;
       })}
@@ -128,7 +130,10 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   // One service can play the parts in its own order. The recording is matched to that order.
   const written = useMemo(() => M.parseChart(song.chart), [song.chart]), chart = useMemo(() => arrange(written, song.order), [written, song.order]), track = useMemo(() => fitTrack(recorded, written, song.order), [recorded, written, song.order]);
   const baseKey = song.key || chart.meta.key || M.guessKey(chart) || 'C';
-  const [key, setKey] = useState(baseKey), [capo, setCapo] = useState(+song.capo || 0);
+  const capoKey = `livingbread:capo:${song.songId || song.id}`;
+  const [key, setKey] = useState(baseKey), [capo, setCapoState] = useState(() => { const saved = localStorage.getItem(capoKey); return saved != null ? +saved : (+song.capo || 0); });
+  const setCapo = v => { setCapoState(v); try { localStorage.setItem(capoKey, String(v)); } catch {} };
+  const [touchLock, setTouchLock] = useState(false), [abLoop, setAbLoop] = useState({ a: null, b: null });
   const ready = !!track?.stems && Object.keys(track.stems).length > 0;
   const [mode, setMode] = useState(ready ? 'track' : song.youtube ? 'video' : 'scroll');
   const [tab, setTab] = useState('mixer'), [sheet, setSheet] = useState(false), [open, setOpen] = useState(null); // open: 'view' or 'timing'
@@ -146,18 +151,18 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
 
   useEffect(() => { setKey(baseKey); setCapo(+song.capo || 0); }, [song.id, baseKey, song.capo]);
   useEffect(() => { setSection(0); setLine(null); setLooping(false); setScrolling(false); return () => { engine.unload(); click.stop(); clearTimeout(starting.current); starting.current = null; strumming.current?.stop(); ear.current?.abort(); }; }, [song.id, track?.id]);
-  useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; });
+  useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, style: p.clickStyle || 'sine', nudgeMs: p.clickNudgeMs || 0, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; });
   useEffect(() => { const f = () => setClicking(click.on); click.listeners.add(f); return () => click.listeners.delete(f); }, []);
   useEffect(() => { if (loaded) engine.setSpeedAndKey(rate, semis).catch(e => toast(e, true)); }, [rate, semis, loaded]);
   useEffect(() => { if (ready) setMode(m => (m === 'scroll' ? 'track' : m)); else setMode(m => (m === 'track' ? 'scroll' : m)); }, [ready]);
-  useEffect(() => { if (!playing) return; let l, gone; navigator.wakeLock?.request('screen').then(x => { gone ? x.release() : l = x; }).catch(() => {}); return () => { gone = true; l?.release().catch(() => {}); }; }, [playing]);
+  useEffect(() => { let l, gone; const req = () => navigator.wakeLock?.request('screen').then(x => { gone ? x.release() : l = x; }).catch(() => {}); req(); const vis = () => document.visibilityState === 'visible' && req(); document.addEventListener('visibilitychange', vis); return () => { gone = true; l?.release().catch(() => {}); document.removeEventListener('visibilitychange', vis); }; }, []);
   useEffect(() => { const f = () => { if (next && p.autoNext) next.go(); }; engine.addEventListener('ended', f); return () => engine.removeEventListener('ended', f); }, [next?.title, p.autoNext]);
   // Reading ahead by hand? Leave the page alone for a few seconds.
   useEffect(() => { const f = e => { if (!e.target.closest?.('.desk,dialog')) touched.current = Date.now(); }, o = { passive: true }; addEventListener('wheel', f, o); addEventListener('touchmove', f, o); return () => { removeEventListener('wheel', f); removeEventListener('touchmove', f); }; }, []);
 
   // The pad keeps sounding from one song to the next and moves to the new key.
   useEffect(() => { pad.stay(); return () => pad.leave(); }, []);
-  useEffect(() => { if (pad.on) pad.play(M.keyRoot(key)); }, [key]);
+  useEffect(() => { if (pad.on) pad.glideTo(M.keyRoot(key), 2.4); }, [key]);
   // Learning a hard part: start slow, and go a little faster each time round.
   useEffect(() => {
     if (!climb || !looping || !loaded) return;
@@ -275,6 +280,19 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   useEffect(() => { live?.publish?.({ section, playing, key, line: line ? { s: line.s, l: line.l } : null }); }, [section, playing, key, line, live?.leading]);
   useEffect(() => { const a = live?.at; if (!a || a.section == null) return; setSection(a.section); if (a.key) setKey(a.key); setLine(a.line || null); requestAnimationFrame(() => (a.line ? toLine(a.line) : jump(a.section))); }, [live?.at?.stamp, live?.at?.section, live?.at?.key]);
 
+  // Two-finger pinch-to-zoom on chord sheet
+  useEffect(() => {
+    const el = score.current; if (!el || p.pinchZoom === false) return;
+    let d0 = 0, f0 = p.font;
+    const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    const ts = e => { if (e.touches.length === 2) { d0 = dist(e); f0 = prefs.get().font; } };
+    const tm = e => { if (e.touches.length === 2 && d0 > 10) { const next = Math.max(12, Math.min(44, Math.round(f0 * (dist(e) / d0)))); if (next !== prefs.get().font) setPref({ font: next }); } };
+    const te = () => { d0 = 0; };
+    el.addEventListener('touchstart', ts, { passive: true });
+    el.addEventListener('touchmove', tm, { passive: true });
+    el.addEventListener('touchend', te, { passive: true });
+    return () => { el.removeEventListener('touchstart', ts); el.removeEventListener('touchmove', tm); el.removeEventListener('touchend', te); };
+  }, [p.pinchZoom]);
   const [padOpen, setPadOpen] = useState(false);
   const [stageCue, setStageCue] = useState(null);
   const cueTimer = useRef();
@@ -335,6 +353,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
         <label><span>Motion</span><input type="range" min="0" max="1" step="0.01" value={p.padMotion ?? 0.35} onInput={e => setPref({ padMotion: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Fade <output>{(p.padFade ?? 3).toFixed(1)}s</output></span><input type="range" min="1" max="6" step="0.5" value={p.padFade ?? 3} onInput={e => setPref({ padFade: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Low-cut <output>{Math.round(p.padHpf ?? 75)}Hz</output></span><input type="range" min="45" max="180" step="5" value={p.padHpf ?? 75} onInput={e => setPref({ padHpf: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Rain / Air <output>{Math.round((p.padAir ?? 0) * 100)}%</output></span><input type="range" min="0" max="1" step="0.01" value={p.padAir ?? 0} onInput={e => setPref({ padAir: +e.target.value, padPreset: 'custom' })} /></label>
       </div>
       <div class="padswell" role="group" aria-label="Worship chord swells">
         <span class="quiet">Swell:</span>
@@ -355,7 +374,12 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
     {mode === 'track' && !ready && <div class="offer">{onSplit ? <><p>Add the recording, and practice with any part turned down. It's free.</p><button class="main" onClick={onSplit}>Add a backing track</button></> : <p>There's no backing track. The person who added this song can add one.</p>}</div>}
     {mode === 'video' && wide && videoBox}
     {mode !== 'video' && !(mode === 'track' && !ready) && <>
-      {mode === 'track' && (loaded ? <Wave track={track} onSeek={seek} /> : loading != null && <div class="loadline"><progress value={loading} aria-label="Loading the track" /><span>Loading</span></div>)}
+      {mode === 'track' && (loaded ? <><Wave track={track} onSeek={seek} />      {mode === 'track' && loaded && <div class="row ab-loop" role="group" aria-label="Loop A-B markers">
+        <button aria-pressed={abLoop.a != null} onClick={() => setAbLoop(x => ({ ...x, a: engine.position }))}>Set A{abLoop.a != null ? ` (${M.clock(Math.floor(abLoop.a))})` : ''}</button>
+        <button aria-pressed={abLoop.b != null} onClick={() => { const b = engine.position; if (abLoop.a != null && b > abLoop.a + 0.3) { setAbLoop({ a: abLoop.a, b }); engine.setLoop({ start: abLoop.a, end: b }); setLooping(true); toast('Looping A–B'); } else { setAbLoop(x => ({ ...x, b })); } }}>Set B{abLoop.b != null ? ` (${M.clock(Math.floor(abLoop.b))})` : ''}</button>
+        {(abLoop.a != null || abLoop.b != null) && <button class="plain" onClick={() => { setAbLoop({ a: null, b: null }); engine.setLoop(null); setLooping(false); }}>Clear A–B</button>}
+      </div>}
+</> : loading != null && <div class="loadline"><progress value={loading} aria-label="Loading the track" /><span>Loading</span></div>)}
       {mode === 'scroll' && <label class="slider">Speed<input type="range" min="0.25" max="3" step="0.05" value={speed} onInput={e => setSpeed(+e.target.value)} /><output>{speed.toFixed(2)}x</output></label>}
       <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
@@ -363,16 +387,18 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   return <article class="song">{stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
-      <button onClick={() => setOpen('view')}><Icon n="view" />View</button>{action}
+      <button aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button><button onClick={() => setOpen('view')}><Icon n="view" />View</button>{action}
       <Menu items={[...menu, ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]]} /></header>
-    <div class="score" ref={score}>
-      {key !== baseKey && <p class="cue keyed"><span>Shown in {key}. The original is {baseKey}.</span><button onClick={() => setKey(baseKey)}>Back to {baseKey}</button>{onKey && <button onClick={attempt(() => onKey(key, shift))}>Save in {key}</button>}</p>}
+    <div class={'score' + (touchLock ? ' touch-locked' : '')} ref={score}>
+      {key !== baseKey && <p class="cue keyed"><span>Shown in {key} ({vocalComfortBadge(shift)}). Original: {baseKey}.</span><button onClick={() => setKey(baseKey)}>Back to {baseKey}</button>{onKey && <button onClick={attempt(() => onKey(key, shift))}>Save in {key}</button>}</p>}
+      <SongNotesBox songId={song.songId || song.id} canEdit={canEdit} initialNote={song.teamCue || ''} />
+      {!live && <VoiceMemoBox songId={song.songId || song.id} />}
       {mine?.text && <button class="mynote" onClick={() => setWriting(mine.text)}><Icon n="note" /><span>{mine.text}</span></button>}
       {(note || capo > 0) && <p class="cue">{capo > 0 && <><b>Capo {capo}</b> Chords are shown as you play them. </>}{note && <><b>Note</b> {note}</>}</p>}
       {(p.instrument === 'guitar' || p.instrument === 'piano') && p.notation === 'letters' && names.length > 0 && <div class="shapes">{names.map(n => <button key={n} onClick={() => strum(n, audio().currentTime + 0.02)}><b>{n}</b>{p.instrument === 'guitar' ? <GuitarShape chord={n} /> : <PianoShape chord={n} />}</button>)}</div>}
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}
       {chart.sections.length
-        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
+        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
         : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'The person who added this song hasn\'t added them.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
       {next && <button class="nextsong" onClick={next.go}><span>Next song</span><b>{next.title}</b><Icon n="next" /></button>}
     </div>
@@ -381,6 +407,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
       {mode === 'video' && videoBox}
       <div class="barrow">{mode !== 'video' && <button class="play" onClick={toggle} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button>}
         <button class="barinfo" onClick={() => setSheet(true)}><b>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : counting ? 'Counting in' : mode === 'track' && !ready ? 'No backing track' : chart.sections[section]?.name || title}</b><small>{mode === 'track' ? (rate !== 1 ? `Backing track, ${Math.round(rate * 100)}%` : 'Backing track') : mode === 'scroll' ? 'Auto-scroll' : 'YouTube'}</small></button>
+        {mode === 'track' && loaded && engine.stems.some(x => x.name === 'vocals') && <button class="karaoke-btn" aria-pressed={engine.stems.find(x => x.name === 'vocals')?.mix.mute} onClick={() => { const v = engine.stems.find(x => x.name === 'vocals'); if (v) { v.mix.mute = !v.mix.mute; engine.applyMix(); toast(v.mix.mute ? 'Vocals muted (Karaoke)' : 'Vocals on'); } }}>Vox</button>}
         {mode !== 'video' && <><BeatLights beats={beats} /><IconBtn n="click" label="Click" aria-pressed={clicking} onClick={toggleClick} /></>}
         <IconBtn n="up" label="Open the player" onClick={() => setSheet(true)} /></div>
       {mode === 'track' && loaded && <Wave track={track} onSeek={seek} />}
@@ -413,7 +440,7 @@ function usePad(p) {
   const [, set] = useState(0);
   useEffect(() => { const f = () => set(n => n + 1); pad.listeners.add(f); return () => pad.listeners.delete(f); }, []);
   useEffect(() => pad.setVolume(p.padVolume), [p.padVolume]);
-  useEffect(() => { pad.configure({ warmth: p.padWarmth ?? 0.42, weight: p.padWeight ?? 0.68, shimmer: p.padShimmer ?? 0.25, ambience: p.padAmbience ?? 0.62, motion: p.padMotion ?? 0.35, mode: p.padMode || 'open', fade: p.padFade ?? 3, hpf: p.padHpf ?? 75 }); }, [p.padWarmth, p.padWeight, p.padShimmer, p.padAmbience, p.padMotion, p.padMode, p.padFade, p.padHpf]);
+  useEffect(() => { pad.configure({ warmth: p.padWarmth ?? 0.42, weight: p.padWeight ?? 0.68, shimmer: p.padShimmer ?? 0.25, ambience: p.padAmbience ?? 0.62, motion: p.padMotion ?? 0.35, mode: p.padMode || 'open', fade: p.padFade ?? 3, hpf: p.padHpf ?? 75, air: p.padAir ?? 0 }); }, [p.padWarmth, p.padWeight, p.padShimmer, p.padAmbience, p.padMotion, p.padMode, p.padFade, p.padHpf, p.padAir]);
   return pad;
 }
 function Flash() { const r = useRef(); useEffect(() => { let f, last = -2; const t = () => { const n = click.now; if (n !== last && r.current) { last = n; if (n >= 0) r.current.animate([{ opacity: n ? 0.45 : 1 }, { opacity: 0 }], { duration: 190 }); } f = requestAnimationFrame(t); }; t(); return () => cancelAnimationFrame(f); }, []); return <div class="flash" ref={r} aria-hidden="true" />; }

@@ -1,0 +1,272 @@
+// Modular quality-of-life components for Living Bread Worship.
+import { useEffect, useState } from 'preact/hooks';
+import { Icon, Modal, attempt, confirmBox, go, share, toast, useDoc, useNet, user } from './ui.jsx';
+import { QR } from './extras.jsx';
+import { db, isLocal } from './store.js';
+import { createSetlist, day, today } from './data.js';
+import { MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs } from './qol-utils.js';
+
+export function CopySetlistButton({ set, roster = [] }) {
+  const copy = attempt(async () => {
+    const text = formatSetlistChat({ ...set, roster }, location.origin);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast('Copied setlist summary for group chat');
+    } else {
+      await share({ title: set.title, text });
+    }
+  });
+  return <button onClick={copy}><Icon n="copy" />Copy for chat</button>;
+}
+
+export function SetlistQRModal({ set, onClose }) {
+  const url = `${location.origin}/setlists/${set.id}`;
+  return <Modal title="Guest handout QR" onClose={onClose}>
+    <p class="quiet">Scan to open <b>{set.title}</b> ({day(set.date)}) on any phone.</p>
+    <div class="qr-wrap"><QR text={url} /></div>
+    <p class="center quiet"><small>{url}</small></p>
+    <footer><button class="main" onClick={() => { navigator.clipboard?.writeText(url); toast('Link copied'); }}>Copy link</button></footer>
+  </Modal>;
+}
+
+export function LiveBanner({ sets }) {
+  const active = (sets || []).find(s => s.date === today() && (s.items || []).length > 0);
+  if (!active) return null;
+  return <button class="live-banner noprint" onClick={() => go(`/perform/${active.id}/${active.items[0].id}`)}>
+    <i class="live-pulse" aria-hidden="true" />
+    <span><b>Today: {active.title}</b> · Tap to jump into live setlist</span>
+    <Icon n="next" />
+  </button>;
+}
+
+export function PendingSyncBadge() {
+  const on = useNet();
+  if (on) return null;
+  return <div class="offline-banner noprint" role="status">
+    <Icon n="saved" />
+    <span>Offline mode — saved songs work; edits will sync when back online.</span>
+  </div>;
+}
+
+export function QuickMoodChips({ value, onChange }) {
+  return <div class="chips mood-chips noprint" role="group" aria-label="Mood filter">
+    <button class={!value ? 'on' : ''} onClick={() => onChange('')}>All</button>
+    {MOOD_TAGS.map(t => <button key={t} class={value === t ? 'on' : ''} onClick={() => onChange(value === t ? '' : t)}>{t}</button>)}
+  </div>;
+}
+
+export function SongNotesBox({ songId, canEdit, initialNote = '' }) {
+  const [note, setNote] = useState(initialNote);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setNote(initialNote || ''); }, [songId, initialNote]);
+  if (!note && !canEdit) return null;
+  const save = attempt(async () => {
+    await db.update('songs/' + songId, { teamCue: note.trim(), updatedAt: Date.now() });
+    setOpen(false);
+    toast('Team cue saved');
+  });
+  return <div class="song-cue noprint">
+    {!open ? (
+      <div class="row">
+        {note ? <p class="cue-text"><Icon n="note" /><span>{note}</span></p> : <span class="quiet"><small>No team cue yet.</small></span>}
+        {canEdit && <button class="plain" onClick={() => setOpen(true)}>{note ? 'Edit cue' : '+ Team cue'}</button>}
+      </div>
+    ) : (
+      <div class="cue-edit">
+        <input value={note} onInput={e => setNote(e.target.value)} placeholder="e.g. Slow intro, keys + pad only; modulate up on last chorus" />
+        <button class="main" onClick={save}>Save</button>
+        <button onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    )}
+  </div>;
+}
+
+export function VoiceMemoBox({ songId }) {
+  const key = `livingbread:memo:${songId}`;
+  const [has, setHas] = useState(() => !!localStorage.getItem(key));
+  const [rec, setRec] = useState(false);
+  const [recorder, setRecorder] = useState(null);
+  const [url, setUrl] = useState(() => localStorage.getItem(key) || '');
+
+  const toggleRec = attempt(async () => {
+    if (rec && recorder) {
+      recorder.stop();
+      setRec(false);
+      return;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mr = new MediaRecorder(stream);
+    const chunks = [];
+    mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          localStorage.setItem(key, String(reader.result));
+          setUrl(String(reader.result));
+          setHas(true);
+          toast('Voice memo saved on this device');
+        } catch {
+          toast('Memo too large for device storage — try a shorter clip', true);
+        }
+      };
+      reader.readAsDataURL(blob);
+    };
+    mr.start();
+    setRecorder(mr);
+    setRec(true);
+  });
+
+  const dropMemo = () => {
+    localStorage.removeItem(key);
+    setUrl('');
+    setHas(false);
+    toast('Voice memo removed');
+  };
+
+  return <div class="memo-box noprint">
+    <button class={rec ? 'bad' : ''} onClick={toggleRec}><Icon n="mic" />{rec ? 'Stop recording' : has ? 'Re-record memo' : 'Voice memo'}</button>
+    {url && <audio controls src={url} style="height:30px;max-width:190px" />}
+    {has && <button class="plain" onClick={dropMemo} aria-label="Delete voice memo"><Icon n="trash" /></button>}
+  </div>;
+}
+
+export function DuplicateFinder({ songs, onClose }) {
+  const groups = findDuplicates(songs || []);
+  const merge = attempt(async (keep, dropSong) => {
+    if (!await confirmBox('Merge duplicate?', `Keep "${keep.title}" and remove "${dropSong.title}"?`, 'Merge')) return;
+    await db.del('songs/' + dropSong.id);
+    toast(`Kept "${keep.title}"`);
+  });
+  return <Modal title="Duplicate songs" onClose={onClose}>
+    {!groups.length ? <p class="quiet">No near-identical song titles found.</p> : groups.map((g, gi) => (
+      <section key={gi} class="dup-group">
+        <h3>{g[0].title} ({g.length} versions)</h3>
+        <ul class="list">
+          {g.map(s => (
+            <li key={s.id} class="item">
+              <span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown'} · {s.key || '?'} · {(s.chart || '').length} chars</span></span>
+              {g.length > 1 && <button class="plain" onClick={() => { const other = g.find(x => x.id !== s.id); if (other) merge(s, other); }}>Keep this</button>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </Modal>;
+}
+
+export function RestedReport({ songs, sets, onClose }) {
+  const list = restedSongs(songs || [], sets || [], 90, today());
+  return <Modal title="Rested songs (90+ days)" onClose={onClose} wide>
+    <p class="quiet">Songs in your library that haven't appeared in a setlist in the last 90 days.</p>
+    {!list.length ? <p>Every song has been sung recently!</p> : <ul class="list">
+      {list.slice(0, 40).map(({ song, lastSung }) => (
+        <li key={song.id} class="item">
+          <button class="hitbtn item" onClick={() => { onClose(); go('/songs/' + song.id); }}>
+            <span class="names"><b>{song.title}</b><span>{lastSung ? `Last sung ${lastSung}` : 'Never scheduled yet'}</span></span>
+            {song.key && <span class="keytag">{song.key}</span>}
+          </button>
+        </li>
+      ))}
+    </ul>}
+  </Modal>;
+}
+
+export function TemplatePicker({ onClose }) {
+  const [date, setDate] = useState(today());
+  const pick = attempt(async tpl => {
+    const id = await createSetlist(tpl.label, date);
+    await db.update('setlists/' + id, { note: tpl.notes });
+    onClose();
+    go('/setlists/' + id);
+    toast(`Created from ${tpl.label} template`);
+  });
+  return <Modal title="New from template" onClose={onClose}>
+    <label class="field"><span>Service date</span><input type="date" value={date} onInput={e => setDate(e.target.value)} /></label>
+    <div class="tpl-grid">
+      {SETLIST_TEMPLATES.map(tpl => (
+        <button key={tpl.id} class="tpl-card" onClick={() => pick(tpl)}>
+          <b>{tpl.label}</b>
+          <small>{tpl.desc}</small>
+        </button>
+      ))}
+    </div>
+  </Modal>;
+}
+
+export function AvailabilityPanel({ onClose }) {
+  const u = user.use();
+  const path = u ? `users/${u.uid}/profile/main` : null;
+  const prof = useDoc(path);
+  const [date, setDate] = useState(today());
+  const away = Array.isArray(prof?.awayDates) ? prof.awayDates : [];
+  const add = attempt(async () => {
+    if (!path || !date || away.includes(date)) return;
+    await db.set(path, { ...(prof || {}), awayDates: [...away, date].sort() }, { merge: true });
+    toast(`Marked unavailable: ${date}`);
+  });
+  const del = attempt(async d => {
+    if (!path) return;
+    await db.set(path, { ...(prof || {}), awayDates: away.filter(x => x !== d) }, { merge: true });
+  });
+  return <Modal title="Can't serve dates" onClose={onClose}>
+    <p class="quiet">Mark dates you're away so leaders know before scheduling.</p>
+    <div class="row">
+      <input type="date" value={date} onInput={e => setDate(e.target.value)} />
+      <button class="main" onClick={add}>Add date</button>
+    </div>
+    {away.length ? <ul class="list">{away.map(d => <li key={d} class="item"><b>{day(d)}</b><button class="plain" onClick={() => del(d)}><Icon n="x" /></button></li>)}</ul> : <p class="quiet">No unavailable dates marked.</p>}
+  </Modal>;
+}
+
+export function TeamDirectory({ members = [] }) {
+  if (!members.length) return null;
+  return <section class="col">
+    <h3>Team directory</h3>
+    <ul class="list">
+      {members.map((m, i) => (
+        <li key={m.uid || i} class="item">
+          <span class="names"><b>{m.name || 'Member'}</b><span>{m.role || 'Worship team'}</span></span>
+          <span class="tag">{m.role || 'Team'}</span>
+        </li>
+      ))}
+    </ul>
+  </section>;
+}
+
+export function FeedbackModal({ onClose }) {
+  const [msg, setMsg] = useState('');
+  const [kind, setKind] = useState('Bug report');
+  const send = attempt(async e => {
+    e.preventDefault();
+    const u = user.get();
+    const body = `[${kind}] ${msg.trim()}\nUser: ${u?.name || 'Guest'}\nPage: ${location.pathname}\nUA: ${navigator.userAgent}`;
+    if (!isLocal && u?.uid) {
+      await db.set(`users/${u.uid}/feedback/${Date.now()}`, { kind, msg: msg.trim(), page: location.pathname, at: Date.now() });
+      toast('Feedback saved — thank you!');
+    } else if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(body);
+      toast('Feedback copied — paste to team chat');
+    }
+    onClose();
+  });
+  return <Modal title="Feedback / bug report" onClose={onClose}>
+    <form onSubmit={send}>
+      <label class="field"><span>Type</span><select value={kind} onChange={e => setKind(e.target.value)}><option>Bug report</option><option>Feature idea</option><option>UI polish</option></select></label>
+      <label class="field"><span>Details</span><textarea rows={4} required value={msg} onInput={e => setMsg(e.target.value)} placeholder="What happened, or what would help on Sunday?" /></label>
+      <footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Send feedback</button></footer>
+    </form>
+  </Modal>;
+}
+
+export function ScriptureSlideModal({ onClose, onInsert }) {
+  const [ref, setRef] = useState('Psalm 100:1-2');
+  const [text, setText] = useState('Make a joyful noise unto the LORD, all ye lands. Serve the LORD with gladness.');
+  return <Modal title="Scripture slide" onClose={onClose}>
+    <label class="field"><span>Reference</span><input value={ref} onInput={e => setRef(e.target.value)} placeholder="e.g. Psalm 23:1" /></label>
+    <label class="field"><span>Verse text</span><textarea rows={4} value={text} onInput={e => setText(e.target.value)} /></label>
+    <footer><button onClick={onClose}>Cancel</button><button class="main" onClick={() => { onInsert?.({ ref: ref.trim(), text: text.trim() }); onClose(); }}>Show on screen</button></footer>
+  </Modal>;
+}

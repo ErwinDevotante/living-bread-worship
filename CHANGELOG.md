@@ -1,0 +1,74 @@
+# Changelog — Living Bread Worship
+
+Versioning follows clean sequential SemVer with no jumps:
+- Major (`X.0.0`): breaking architecture changes
+- Minor (`1.X.0`): major feature releases
+- Patch (`1.X.Y`): fixes, renames, audits, and small polish
+
+## v1.6.1 — Credit Banner & Full Audit
+- Added subtle bottom footer banner `made by Tulpho🤖` in `src/app/main.jsx` and `src/app/style.css` (hidden on distraction-free `perform`, `show`, and `split` views, padded above the iPhone bottom nav bar)
+- Completed full unit test (34/34), JS syntax (31/31), security, and crash-safety audit (0 issues)
+- Normalized `package.json` version to `1.6.1` and added `CHANGELOG.md`
+
+## v1.6.0 — Wooden Hill Cross Fix & 44 QoL Upgrades
+- Replaced the plain white cross on the Home hero hill directly inside `<Sky />` with the wooden pallet slat cross and removed the duplicate `.hero-cross` overlay overlapping the moon/sun
+- Added Rain / Air ambient noise layer and smooth `glideTo(root, sec)` crossfade key transitions to the Drone Pad
+- Added Fade out ("Stop with tail") to the audio engine, Click style picker (`Sine`, `Woodblock`, `Rimshot`, `Shaker`), Click latency nudge (`-100 ms` to `+100 ms`), Test L / Test R stereo channel tester, live Tap BPM, and Vox (Karaoke) mute toggle on the mini-player
+- Added Copy for chat (WhatsApp/Messenger/Viber summary), Guest handout QR modal, Jump to Live Setlist banner, Offline banner, Quick Mood filter chips, Duplicate songs finder, 90-day Rested songs report, Setlist templates, Key-change warnings, and Pivot chord hints
+- Added Song notes / team cues, Device voice memos, Personal capo memory, Vocal comfort badge, optional Color-coded chord functions (`I, IV, V, vi`), Two-finger pinch-to-zoom, Lock screen touches, always-on Wake Lock, and Loop A–B markers
+- Added Can't serve dates availability editor, Feedback / bug report modal, Export/Import prefs JSON backup, and Auto-cleanup old offline copies setting in Saved tracks
+- Upgraded `/show` projection with Stage Monitor mode (`M`), Clear text (`C`), Black screen (`B`), fade transitions, and Scripture slide quick-insert (`Verse`)
+- Upgraded `Ctrl/Cmd+K` Finder command palette with quick actions (`Toggle drone pad`, `Saved tracks & storage`, `Add a new song`)
+- Added `test/qol.test.js` (8 new tests) bringing unit coverage to 34/34 passing
+
+## v1.5.1 — Living Bread Worship Rename & Build Fixes
+- Renamed all user-facing branding from *Living Bread Music* to **Living Bread Worship** (including `.ics` `PRODID`/`UID`)
+- Fixed Cloudflare build JSX syntax error in `src/app/pages.jsx:176`
+- Fixed Firestore profile path to even 4 segments (`users/{uid}/profile/main`)
+
+## v1.5.0 — iPhone 14 Stability, Pad Overhaul, Storage & Church Art
+- Built **Phone Lite** (`src/app/split/lite.js`): 0 MB download, pure streaming STFT/HPSS + mid/side 4-stem separator (~30 MB RAM) to fix iPhone 14 Safari tab crashes
+- Locked heavy ONNX models (`best`, `six`, `four`) as Computer only on iOS with automatic fallback to Phone Lite and iOS worker safeguards (`numThreads = 1`, `proxy = false`, disabled memory pattern/arena, skip warmup)
+- Upgraded Drone Pad with Warm, Cathedral, Deep, and Bright presets, Open 5th / Major / Minor voicings, sub-weight foundation, tape saturation, 6.5 s cathedral convolution reverb, glue compressor, HPF low-cut, and I / IV / V / vi chord swells
+- Created dedicated Saved tracks (`/storage`) page grouping device-only vs. offline shared tracks with exact MB usage, individual delete, bulk clears, and band storage quota
+- Added custom church wooden slat cross and 5-piece worship team silhouette artwork (`SlatCross`, `StageBand`, `BandStrip`) themed for Light, Dark, and OLED
+- Added OLED pure-black theme (`#000000`), global App text size scaling slider (`85%`–`130%`), and smaller default mobile UI sizing
+- Added Toggle practice tools preference (off by default), post-sign-in Profile & role onboarding modal, Undo/Redo history + direct chord website search chips, MediaSession API lock-screen controls, on-screen stage cue flash buttons, Mono check, and Safety limiter
+
+## v1.4.0 — Account Fixes, Offline Mode & Full Visual Audit
+- Verified email sign-up, sign-in, password reset, and sign-out against Firebase Auth emulator; added plain-English error messages and confirmation email resend
+- Added Save offline on setlists (words/chords only or with backing tracks) with automatic background updates when back online
+- Fixed weak Wi-Fi save hangs, iPhone silent-switch audio muting, long-song memory usage, menu clipping, small-phone squashing, and landscape player overlap
+- Added Words on a screen (`/show`) projector view following Live Mode, initial Drone Pad in song key, Arrange the parts per service, How it flows tempo/key graph, Build up speed practice ramp, My practice checklist, global Find search (including lyric lines), What we sing stats, easier capo suggestions, `.ics` calendar export, print-all-charts packet, QR invites, daily Bible verse, and time-of-day Home sky artwork
+
+## v1.3.0 — Modern Pastel Mobile UX & Smart Song Import
+- Shifted to a modern rounded pastel version of the church's blue/gold/brown palette
+- Added smart Paste from website chart cleaner (strips menus/ads/tabs, aligns chords, extracts title/artist/key/capo/tempo, supports Filipino headings like *Koro* and *Berso*)
+- Added Google search integration to find charts in a new tab and paste back with session state preserved
+- Added New song creation directly inside a setlist plus bulk paste-a-list import
+- Added center Add button on mobile bottom nav, collapsible mini-player bar, swipe-down bottom sheets, swipe between songs, drag-to-reorder setlists, and pinch-to-resize words
+- Added built-in Tuner & Metronome, service Who's playing roster, Who leads per song, private song notes, words-only singer view, last-sung tracking with "Not sung lately" sort, in-setlist chart editing, duplicate warning, unread message dot, and Home Screen install prompt
+
+## v1.2.0 — Church Theme, BS-RoFormer & Stability Overhaul
+- Fixed "Failed to fetch" on 6-part splits by serving the model directly from the Cloudflare Worker
+- Added free BS-RoFormer ("Best sound, six parts") model option for Chrome/Edge desktops with a GPU
+- Overhauled colors around the church logo & stage photo (blue/gold/brown light mode, black/wood dark mode) with traditional Vollkorn serif typography
+- Moved add, edit, settings, and sign-in flows into modal dialogs with background scroll locking
+- Fixed split-completion auto-redirect back to the song and fixed Detect Key modal reopening after pressing X
+- Improved beat/click drift tracking to follow drums and matched vocals to chart lyrics for auto-scrolling; added Timing editor to re-detect or tap tempo
+- Upgraded mixer with upright faders, live level meters, and dedicated click volume slider
+- Added setlist remove undo, copy/print/Messenger export, unsaved edit drafts, song backups, two-column charts, fullscreen stage mode, auto-next song, and chunked memory-safe splitting with an Error Guard boundary
+
+## v1.1.0 — Living Bread Music (Permanently Free Overhaul)
+- Renamed from *Foldback* to **Living Bread Music** for Jesus the Living Bread Church with custom loaf logo and barley-and-grass palette
+- Removed all paid APIs and payment-card requirements: switched stem splitting to on-device Meta Demucs in the browser
+- Switched shared backing track storage to Cloudflare's free 1 GB allowance with a hard cap before full, and Firebase Spark free plan for auth/data
+- Simplified UX: Home opens directly to the next service with one Start button, 4-item bottom mobile navigation bar, side-by-side chart & player, "Practice without" quick mute, and full-screen Stage view with Next song & Lead the band
+
+## v1.0.0 — Foldback (Initial Recreation)
+- Built original Cloudflare Workers + Firebase web app recreating core worship setlist & chord chart workflows
+- Added community song library, search (songs, artists, users, setlists), ratings, tags, genres, and English/Tagalog filters
+- Added Song page: chords above lyrics, Letter & Nashville notation, key/capo/font controls, instrument views (`All`, `Guitar`, `Piano`, `Bass`, `Drums`, `Others`), Play Chords, Detect Key (microphone), auto-scroll, section looping, YouTube embed, and PDF chart import
+- Added Track player with stem mixer (mute/solo/pan), speed & key shifting, editable sections, Camera recording tab, and built-in metronome/click/count-in
+- Added Setlists (public/private, sort, duration, search, members, settings, edit logs), Live Mode (leader/follower sync), Teams, Messages, Timeline, MIDI controller support, and light/dark appearance
+- Configured swappable paid stem-splitting API adapter (MVSEP BS-RoFormer SW default) and Cloudflare R2 storage

@@ -35,6 +35,7 @@ export const PAD_DEFAULTS = {
   mode: 'open',
   fade: 3,
   hpf: 75,
+  air: 0,
 };
 
 function makeWarmCurve() {
@@ -45,6 +46,33 @@ function makeWarmCurve() {
     c[i] = Math.tanh(x * 1.45) / Math.tanh(1.45);
   }
   return c;
+}
+
+function makeAirBuffer(sampleRate, seconds = 6) {
+  const len = Math.floor(sampleRate * seconds);
+  const out = [new Float32Array(len), new Float32Array(len)];
+  for (let ch = 0; ch < 2; ch++) {
+    const d = out[ch];
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.032;
+      b6 = white * 0.115926;
+    }
+    // Gentle crossfade at loop edges so it loops seamlessly
+    const edge = Math.min(2048, len >> 3);
+    for (let i = 0; i < edge; i++) {
+      const w = i / edge;
+      d[len - edge + i] = d[len - edge + i] * (1 - w) + d[i] * w;
+    }
+  }
+  return { len, out };
 }
 
 function makeCathedralIR(sampleRate, seconds = 6.5) {
@@ -141,6 +169,23 @@ class Pad {
       this.hpf.connect(this.lowShelf);
       this.lowShelf.connect(this.dry).connect(this.comp);
       this.lowShelf.connect(this.reverb).connect(this.revTone).connect(this.wet).connect(this.comp);
+      // Soft ambient room/rain air texture
+      const airData = makeAirBuffer(c.sampleRate, 6);
+      const airBuf = c.createBuffer(2, airData.len, c.sampleRate);
+      airBuf.getChannelData(0).set(airData.out[0]);
+      airBuf.getChannelData(1).set(airData.out[1]);
+      this.airSrc = c.createBufferSource();
+      this.airSrc.buffer = airBuf;
+      this.airSrc.loop = true;
+      this.airFilter = c.createBiquadFilter();
+      this.airFilter.type = 'bandpass';
+      this.airFilter.frequency.value = 680;
+      this.airFilter.Q.value = 0.45;
+      this.airGain = c.createGain();
+      this.airGain.gain.value = 0;
+      this.airSrc.connect(this.airFilter).connect(this.airGain).connect(this.comp);
+      this.airSrc.start();
+
       this.comp.connect(this.bus).connect(c.destination);
 
       this.#applyBus();
@@ -157,6 +202,10 @@ class Pad {
     this.dry.gain.setTargetAtTime(0.85 - ambience * 0.35, t, 0.08);
     this.wet.gain.setTargetAtTime(0.25 + ambience * 0.95, t, 0.08);
     this.lowShelf.gain.setTargetAtTime(1.5 + weight * 6.5, t, 0.08);
+    if (this.airGain) {
+      const airAmt = this.on ? Math.max(0, Math.min(1, Number(this.settings.air) || 0)) * 0.42 : 0;
+      this.airGain.gain.setTargetAtTime(airAmt, t, 0.35);
+    }
   }
 
   #applyVoice() {
@@ -311,6 +360,24 @@ class Pad {
     this.on = true;
     if (typeof document !== "undefined") document.documentElement.dataset.pad = "on";
     this.#voice = this.#start(root);
+    this.#applyBus();
+    this.#tell();
+  }
+
+
+  // Smooth crossfade / hold transition into a new key without cutting out.
+  glideTo(root, sec = 2.4) {
+    clearTimeout(this.#timer);
+    if (this.on && this.root === root) return;
+    const prevFade = this.settings.fade;
+    this.settings.fade = Math.max(0.8, Math.min(6, Number(sec) || 2.4));
+    this.#stop();
+    this.root = root;
+    this.on = true;
+    if (typeof document !== "undefined") document.documentElement.dataset.pad = "on";
+    this.#voice = this.#start(root);
+    this.#applyBus();
+    this.settings.fade = prevFade;
     this.#tell();
   }
 
@@ -320,6 +387,7 @@ class Pad {
     this.#stop();
     this.on = false;
     if (typeof document !== "undefined") document.documentElement.dataset.pad = "off";
+    this.#applyBus();
     this.#tell();
   }
 
