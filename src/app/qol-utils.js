@@ -190,8 +190,35 @@ export function generateMinimalThumb(title = 'Song', tags = [], genre = '') {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export const APP_VERSION = '1.7.1';
+
+export const DEFAULT_ADMIN_PIN_HASH = '941acdc7245c45b6694ca395c4aac2b4addb4a04d0a0a14755b11fb6416e1b70'; // sha256('lbw:7741')
+
+export async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifyAdminPin(pin, storedHash) {
+  const clean = String(pin || '').trim();
+  if (!/^\d{4,8}$/.test(clean)) return false;
+  const target = storedHash || DEFAULT_ADMIN_PIN_HASH;
+  return (await sha256Hex(`lbw:${clean}`)) === target;
+}
+
+export const APP_VERSION = '1.7.3';
 export const APP_CHANGELOG = [
+  ['v1.7.3', 'Multi-device session prompt & transparent app icon', [
+    'Detects when the same account is active on another browser/device and prompts to Sign out other devices or Keep both signed in',
+    'Added Active devices list and remote sign-out inside Preferences → You (offline-safe so stage devices never get kicked mid-service)',
+    'Updated favicon, PWA icons, and logo files with clean anti-aliased transparent backgrounds around the gold circle',
+  ]],
+  ['v1.7.2', 'Compact mobile UI, working profile editor, PIN-gated Super Admin & role rules', [
+    'Scaled down typography, headers, search boxes, cards, and bottom nav for cleaner phone navigation',
+    'Fixed Edit my role & profile button so it opens the editor directly with Cancel and preserves app roles',
+    'Added PIN protection (SHA-256 verified, 5-attempt cooldown) and Change Admin PIN for Super Admin claims',
+    'Moved app-wide roles to /roles/{uid} and /app/admin with updated firestore.rules so Super Admin changes and Leader live-sync save cleanly',
+  ]],
   ['v1.7.1', 'New Living Bread Worship app icon & logo set', [
     'Replaced favicon.png, icon-192.png, icon-512.png, logo-small.webp, and logo.webp with the new deep ocean-blue, gold ring, white cross, and worship instrument vector icon',
     'Updated manifest.webmanifest theme/background colors to #14384c to match the new icon',

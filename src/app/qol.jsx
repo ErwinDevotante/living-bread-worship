@@ -1,10 +1,10 @@
 // Modular quality-of-life components for Living Bread Worship.
 import { useEffect, useState } from 'preact/hooks';
-import { Icon, Modal, attempt, confirmBox, go, share, toast, useDoc, useNet, user } from './ui.jsx';
+import { Icon, Modal, attempt, confirmBox, go, share, toast, useDoc, useList, useNet, user } from './ui.jsx';
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
 import { createSetlist, day, today } from './data.js';
-import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs } from './qol-utils.js';
+import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
 
 export function CopySetlistButton({ set, roster = [] }) {
   const copy = attempt(async () => {
@@ -291,65 +291,147 @@ export function ChangelogModal({ onClose }) {
 
 export function AdminPanel({ onClose, teams = [] }) {
   const u = user.use();
-  const myProfPath = u ? `users/${u.uid}/profile/main` : null;
-  const myProf = useDoc(myProfPath);
-  const myAppRole = myProf?.appRole || 'member';
+  const adminDoc = useDoc(u ? 'app/admin' : null);
+  const myRoleDoc = useDoc(u ? `roles/${u.uid}` : null);
+  const myProf = useDoc(u ? `users/${u.uid}/profile/main` : null);
+  const allRoles = useList(u ? 'roles' : null);
+  const roleByUid = Object.fromEntries((allRoles || []).map(r => [r.id, r.role]));
+  const isOwner = !!(u && adminDoc?.superAdminUid === u.uid);
+  const myAppRole = isOwner ? 'super_admin' : (myRoleDoc?.role || myProf?.appRole || 'member');
+  const [pin, setPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [tries, setTries] = useState(0);
+  const [lockUntil, setLockUntil] = useState(0);
   const [customUid, setCustomUid] = useState('');
   const [customRole, setCustomRole] = useState('leader');
 
-  const setAppRole = attempt(async (uid, role, name = '') => {
-    const path = `users/${uid}/profile/main`;
-    const cur = await db.get(path).catch(() => null);
-    await db.set(path, { ...(cur || {}), appRole: role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true });
-    toast(`Updated role to ${role === 'super_admin' ? 'Super Admin' : role === 'leader' ? 'Leader' : 'Member'}`);
-  });
+  const friendlyErr = e => {
+    const msg = String(e?.message || e || '');
+    if (/permission|insufficient/i.test(msg)) {
+      return 'Firestore rules blocked this. Deploy the updated firestore.rules in Firebase Console → Firestore → Rules, then try again.';
+    }
+    return msg || 'Could not update role.';
+  };
 
-  // Deduplicate members across all teams the admin belongs to
+  const setAppRole = async (uid, role, name = '') => {
+    try {
+      await db.set(`roles/${uid}`, { role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true });
+      if (uid === u?.uid) {
+        await db.set(`users/${uid}/profile/main`, { appRole: role, ...(name ? { name } : {}), updatedAt: Date.now() }, { merge: true }).catch(() => {});
+      }
+      toast(`Updated role to ${role === 'super_admin' ? 'Super Admin' : role === 'leader' ? 'Leader' : 'Member'}`);
+    } catch (e) {
+      toast(friendlyErr(e), true);
+    }
+  };
+
+  const claimAdmin = async e => {
+    e.preventDefault();
+    if (!u) return;
+    if (Date.now() < lockUntil) {
+      return toast(`Too many tries. Wait ${Math.ceil((lockUntil - Date.now()) / 1000)}s.`, true);
+    }
+    const ok = await verifyAdminPin(pin, adminDoc?.pinHash);
+    if (!ok) {
+      const next = tries + 1;
+      setTries(next);
+      if (next >= 5) { setLockUntil(Date.now() + 30000); setTries(0); }
+      return toast('Incorrect Admin PIN (4–8 digits).', true);
+    }
+    try {
+      const hash = await sha256Hex(`lbw:${pin.trim()}`);
+      await db.set('app/admin', {
+        superAdminUid: u.uid,
+        superAdminName: u.name || 'Owner',
+        pinHash: adminDoc?.pinHash || hash,
+        updatedAt: Date.now(),
+      }, { merge: true });
+      await db.set(`roles/${u.uid}`, { role: 'super_admin', name: u.name || 'Owner', updatedAt: Date.now() }, { merge: true });
+      await db.set(`users/${u.uid}/profile/main`, { appRole: 'super_admin', updatedAt: Date.now() }, { merge: true }).catch(() => {});
+      setPin('');
+      setTries(0);
+      toast('Super Admin unlocked on this account.');
+    } catch (err) {
+      toast(friendlyErr(err), true);
+    }
+  };
+
+  const changePin = async e => {
+    e.preventDefault();
+    const clean = newPin.trim();
+    if (!/^\d{4,8}$/.test(clean)) return toast('PIN must be 4 to 8 digits.', true);
+    try {
+      await db.set('app/admin', { pinHash: await sha256Hex(`lbw:${clean}`), updatedAt: Date.now() }, { merge: true });
+      setNewPin('');
+      toast('Admin PIN updated.');
+    } catch (err) {
+      toast(friendlyErr(err), true);
+    }
+  };
+
   const memberMap = new Map();
   for (const t of teams || []) {
     for (const [uid, info] of Object.entries(t.members || {})) {
-      if (!memberMap.has(uid)) memberMap.set(uid, { uid, name: info?.name || 'Member', teamRole: info?.role || 'member' });
+      if (!memberMap.has(uid)) {
+        memberMap.set(uid, { uid, name: info?.name || 'Member', appRole: roleByUid[uid] || (uid === adminDoc?.superAdminUid ? 'super_admin' : 'member') });
+      }
     }
   }
   const members = [...memberMap.values()];
 
   return <Modal title="Super Admin controls" onClose={onClose} wide>
-    <p class="quiet">Manage app-level roles: <b>Super Admin</b> (full controls), <b>Leader</b> (can lead sets & live sync), and <b>Member</b>.</p>
+    <p class="quiet">Your app role: <b>{myAppRole === 'super_admin' ? 'Super Admin' : myAppRole === 'leader' ? 'Leader' : 'Member'}</b>. Leaders can lead sets & live sync; Super Admins manage roles.</p>
     {myAppRole !== 'super_admin' && (
-      <div class="hint col" style="margin-bottom:12px">
-        <p>Your account is currently set as <b>{myAppRole}</b>. If you are the church app owner, claim Super Admin on this profile.</p>
-        <button class="main self" onClick={() => u && setAppRole(u.uid, 'super_admin', u.name)}>Claim Super Admin</button>
-      </div>
+      <form class="hint col" style="margin-bottom:12px" onSubmit={claimAdmin}>
+        <p>{adminDoc?.superAdminUid ? 'Enter the Admin PIN to verify ownership.' : 'Enter the church setup PIN to claim Super Admin on this account.'}</p>
+        <div class="row tight">
+          <input class="grow" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={e => setPin(e.target.value.replace(/\D/g, ''))} placeholder="4–8 digit PIN" aria-label="Admin PIN" />
+          <button class="main" disabled={pin.length < 4}>Unlock</button>
+        </div>
+      </form>
+    )}
+    {myAppRole === 'super_admin' && (
+      <form class="hint col" style="margin-bottom:12px" onSubmit={changePin}>
+        <p><b>Change Admin PIN</b></p>
+        <div class="row tight">
+          <input class="grow" type="password" inputMode="numeric" maxLength={8} value={newPin} onInput={e => setNewPin(e.target.value.replace(/\D/g, ''))} placeholder="New 4–8 digit PIN" aria-label="New Admin PIN" />
+          <button class="main" disabled={newPin.length < 4}>Save PIN</button>
+        </div>
+      </form>
     )}
     <section class="col">
       <h3>Team members</h3>
       {!members.length ? <p class="quiet">No team members found yet. Invite members from the Band tab.</p> : (
         <ul class="list admin-list">
           {members.map(m => (
-            <li key={m.uid} class="item">
-              <span class="names"><b>{m.name}{m.uid === u?.uid ? ' (you)' : ''}</b><small>{m.uid.slice(0, 10)}…</small></span>
-              <div class="row tight">
-                <button class="plain" onClick={() => setAppRole(m.uid, 'leader', m.name)}>Leader</button>
-                <button class="plain" onClick={() => setAppRole(m.uid, 'member', m.name)}>Member</button>
-                <button class="plain" onClick={() => setAppRole(m.uid, 'super_admin', m.name)}>Admin</button>
-              </div>
+            <li key={m.uid} class="item admin-row">
+              <span class="names"><b>{m.name}{m.uid === u?.uid ? ' (you)' : ''}</b><small>{m.appRole === 'super_admin' ? 'Super Admin' : m.appRole === 'leader' ? 'Leader' : 'Member'} · {m.uid.slice(0, 8)}…</small></span>
+              {myAppRole === 'super_admin' && (
+                <div class="row tight">
+                  <button class={m.appRole === 'leader' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'leader', m.name)}>Leader</button>
+                  <button class={m.appRole === 'member' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'member', m.name)}>Member</button>
+                  <button class={m.appRole === 'super_admin' ? 'main' : 'plain'} onClick={() => setAppRole(m.uid, 'super_admin', m.name)}>Admin</button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
     </section>
-    <section class="col" style="margin-top:12px">
-      <h3>Assign role by User ID</h3>
-      <div class="row tight">
-        <input class="grow" value={customUid} onInput={e => setCustomUid(e.target.value)} placeholder="Firebase UID" />
-        <select value={customRole} onChange={e => setCustomRole(e.target.value)}>
-          <option value="leader">Leader</option>
-          <option value="member">Member</option>
-          <option value="super_admin">Super Admin</option>
-        </select>
-        <button class="main" disabled={!customUid.trim()} onClick={() => { setAppRole(customUid.trim(), customRole); setCustomUid(''); }}>Assign</button>
-      </div>
-    </section>
+    {myAppRole === 'super_admin' && (
+      <section class="col" style="margin-top:12px">
+        <h3>Assign role by User ID</h3>
+        <div class="row tight">
+          <input class="grow" value={customUid} onInput={e => setCustomUid(e.target.value)} placeholder="Firebase UID" />
+          <select value={customRole} onChange={e => setCustomRole(e.target.value)}>
+            <option value="leader">Leader</option>
+            <option value="member">Member</option>
+            <option value="super_admin">Super Admin</option>
+          </select>
+          <button class="main" disabled={!customUid.trim()} onClick={() => { setAppRole(customUid.trim(), customRole); setCustomUid(''); }}>Assign</button>
+        </div>
+      </section>
+    )}
     <footer><button onClick={onClose}>Done</button></footer>
   </Modal>;
 }

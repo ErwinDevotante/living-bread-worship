@@ -301,3 +301,39 @@ dialog,dialog.wide,dialog.full{width:100vw;margin:auto 0 0;border-radius:26px 26
 .admin-list .row.tight button{min-height:30px;padding:2px 8px;font-size:.8rem}
 .mood-chips button{border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:34px}
 .mood-chips button.on{background:var(--main);color:var(--on-main);border-color:var(--main)}
+
+/* v1.7.2 compact UI polish & cleaner mobile navigation */
+body{font-size:calc(14px * var(--ui-scale, 1));line-height:1.42}
+h1{font-size:24px}h2{font-size:17px}h3{font-size:15px}
+.searchbox input{height:42px;font-size:15px}
+.tiles a{padding:8px 10px;border-radius:14px}
+.art{width:36px;height:36px;border-radius:9px}
+.admin-row{flex-wrap:wrap;gap:8px}
+.admin-row .row button{min-height:30px;padding:3px 9px;font-size:12.5px}
+@media(max-width:760px){
+  body{font-size:calc(13.5px * var(--ui-scale, 1));line-height:1.4}
+  h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}
+  main{padding:4px 10px 84px}
+  .top>div{padding:6px 10px}
+  .logo{font-size:15.5px;gap:7px}
+  .logo img{width:32px;height:32px}
+  .avatar{width:36px;min-height:36px}
+  .top nav{padding:4px 4px max(4px,env(safe-area-inset-bottom))}
+  .top nav a{font-size:11px;padding:4px 2px;gap:1px}
+  .top nav a svg{padding:3px 11px;width:20px;height:20px}
+  .addbtn:is(button){width:40px;height:40px;border-radius:13px}
+  .addbtn svg{width:22px;height:22px}
+  .searchbox{border-radius:12px;padding-left:11px}
+  .searchbox input{height:38px;font-size:14px}
+  .service{padding:14px;border-radius:18px}
+  .service .about{min-height:106px;padding-right:64px}
+  .about h1{font-size:20px}
+  .quickacts{gap:7px}
+  .quickacts button{min-height:42px;font-size:13px;border-radius:11px}
+  .hit{min-height:42px;gap:9px}
+  .art{width:32px;height:32px}
+  .date{width:42px;height:46px;border-radius:10px}
+  .date b{font-size:17px}
+  .tulpho-banner{padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+  .admin-row .row{width:100%;justify-content:flex-end}
+}

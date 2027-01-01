@@ -5,6 +5,18 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [1.7.3] - 2027-01-01
+### Added & Updated
+- Added multi-device session detection (`users/{uid}/sessions/{deviceId}`) with a prompt to **Sign out other devices** or **Keep both signed in**, plus an **Active devices** list in **Preferences → You**.
+- Converted `favicon.png`, `icon-192.png`, `icon-512.png`, `logo-small.webp`, and `logo.webp` to transparent circular RGBA emblems.
+
+## [1.7.2] - 2027-01-01
+### Fixed & Improved
+- Compacted desktop and phone typography, header height, bottom navigation bar, search boxes, and cards for easier mobile navigation.
+- Fixed **Edit my role & profile** button to open the profile editor directly without reloading and preserve existing app roles.
+- Added **PIN protection** (SHA-256 hash verification with 5-attempt cooldown) and **Change Admin PIN** to **Super Admin controls**.
+- Moved app-wide role assignments to `/roles/{uid}` and `/app/admin` with updated `firestore.rules` so Super Admin role changes and Leader live-sync save cleanly without permission errors.
+
 ## v1.7.1 — New App Icon & Logo Set
 - Replaced `favicon.png` (64×64), `icon-192.png`, `icon-512.png`, `logo-small.webp` (128×128), and `logo.webp` (512×512) with the new deep ocean-blue, golden ring, white cross, and worship instrument vector icon
 - Updated `public/manifest.webmanifest` `background_color` and `theme_color` to `#14384c`

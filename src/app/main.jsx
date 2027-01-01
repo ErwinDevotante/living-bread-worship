@@ -4,7 +4,8 @@ import { auth, initStore, isLocal } from './store.js';
 import * as P from './pages.jsx';
 import { SplitPage } from './track.jsx';
 import { StoragePage } from './storage.jsx';
-import { ProfileSetup } from './onboarding.jsx';
+import { ProfileSetup, profileModal } from './onboarding.jsx';
+import { OtherDevicesPrompt, SessionWatcher } from './sessions.jsx';
 import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, useDoc, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
@@ -32,7 +33,7 @@ function Status() {
 }
 function App() {
   const path = usePath(), u = user.use(), show = notice.use(), win = panel.use(), unread = P.useUnread(), setHere = P.here.use(), shut = () => panel.set(null);
-  const profile = useDoc(u ? `users/${u.uid}/profile/main` : null);
+  const profile = useDoc(u ? `users/${u.uid}/profile/main` : null), editProf = profileModal.use();
   const [onboardDismiss, setOnboardDismiss] = useState(false);
   const needOnboard = u && profile !== undefined && !profile?.role && !onboardDismiss && !localStorage.getItem('livingbread:onboarded:' + u.uid);
   let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
@@ -65,8 +66,8 @@ function App() {
     <main id="main"><Guard path={path}>{page}</Guard></main>
     {!focus && a !== 'show' && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button></footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}{win === 'changelog' && <ChangelogModal onClose={shut} />}
-    {needOnboard && <ProfileSetup profile={profile} onDone={() => setOnboardDismiss(true)} />}
-    <Confirm /><Toasts /></>;
+    {(needOnboard || editProf) && <ProfileSetup profile={profile} editing={editProf} onDone={() => { setOnboardDismiss(true); profileModal.set(false); }} />}
+    <SessionWatcher /><OtherDevicesPrompt /><Confirm /><Toasts /></>;
 }
 
 applyTheme();

@@ -4,10 +4,43 @@ service cloud.firestore {
     function me() { return request.auth.uid; }
     function signedIn() { return request.auth != null; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function adminDoc() { return get(/databases/$(db)/documents/app/admin).data; }
+    function isSuperAdmin() {
+      return signedIn()
+        && exists(/databases/$(db)/documents/app/admin)
+        && adminDoc().superAdminUid == me();
+    }
+    function appRole(uid) {
+      return exists(/databases/$(db)/documents/roles/$(uid))
+        ? get(/databases/$(db)/documents/roles/$(uid)).data.role
+        : 'member';
+    }
+    function isAppLeader(uid) {
+      return appRole(uid) in ['leader', 'super_admin'];
+    }
 
     match /users/{uid} {
       allow read, write: if signedIn() && me() == uid;
       match /{rest=**} { allow read, write: if signedIn() && me() == uid; }
+    }
+
+    // App-wide Super Admin configuration (PIN hash + owner UID).
+    match /app/{docId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && docId == 'admin' && request.resource.data.superAdminUid == me();
+      allow update: if signedIn() && docId == 'admin' && isSuperAdmin();
+      allow delete: if false;
+    }
+
+    // App-wide member roles (super_admin, leader, member).
+    match /roles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if isSuperAdmin()
+        || (signedIn() && uid == me()
+            && exists(/databases/$(db)/documents/app/admin)
+            && adminDoc().superAdminUid == me()
+            && request.resource.data.role == 'super_admin');
+      allow delete: if isSuperAdmin();
     }
 
     match /songs/{id} {
@@ -58,12 +91,12 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.ownerId == me() && me() in request.resource.data.memberIds;
       allow delete: if signedIn() && resource.data.ownerId == me();
       allow update: if (signedIn() && resource.data.ownerId == me() && request.resource.data.ownerId == me())
-        || (signedIn() && me() in resource.data.memberIds && role() == 'editor' && changed().hasOnly(['items', 'title', 'date', 'updatedAt']))
+        || (signedIn() && me() in resource.data.memberIds && (role() == 'editor' || isAppLeader(me())) && changed().hasOnly(['items', 'title', 'date', 'updatedAt']))
         || joining('setlists', id) || leaving();
 
       function parent() { return get(/databases/$(db)/documents/setlists/$(id)).data; }
       function member() { return signedIn() && me() in parent().memberIds; }
-      function editor() { return member() && parent().members[me()].role in ['owner', 'editor']; }
+      function editor() { return member() && (parent().members[me()].role in ['owner', 'editor'] || isAppLeader(me())); }
       // Invite code and audio addresses live here so that public setlists don't reveal them.
       match /private/{doc} { allow read: if member(); allow write: if editor(); }
       match /joins/{uid} {
@@ -80,7 +113,7 @@ service cloud.firestore {
       function parent() { return get(/databases/$(db)/documents/setlists/$(id)).data; }
       function member() { return signedIn() && me() in parent().memberIds; }
       allow read: if member();
-      allow write: if member() && parent().members[me()].role in ['owner', 'editor'];
+      allow write: if member() && (parent().members[me()].role in ['owner', 'editor'] || isAppLeader(me()));
     }
 
     match /teams/{id} {

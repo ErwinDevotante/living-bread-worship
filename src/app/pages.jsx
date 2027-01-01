@@ -13,6 +13,8 @@ import { AdminPanel, AvailabilityPanel, CopySetlistButton, DuplicateFinder, Feed
 import { keyChangedFromHistory, pivotChord, validatePrefsBackup } from './qol-utils.js';
 import { arrange } from './flow.js';
 import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
+import { profileModal } from './onboarding.jsx';
+import { ActiveDevicesSection, removeSession } from './sessions.jsx';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
 import { Art, Choice, Empty, Field, Icon, IconBtn, Link, Loading, Menu, Modal, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, user, Face, useNet } from './ui.jsx';
 
@@ -255,7 +257,7 @@ function Members({ doc, path, roles }) {
 /* ---------- perform and live ---------- */
 const session = sessionStorage.livingbreadSession ??= newId();
 export function Perform({ id, itemId }) {
-  const u = user.use(), myProf = useDoc(u ? `users/${u.uid}/profile/main` : null), isAppLeader = ['leader', 'super_admin'].includes(myProf?.appRole), { set, tracks, copy } = useSet(id), role = set?.members?.[u?.uid]?.role, editor = !copy && (role === 'owner' || role === 'editor' || isAppLeader);
+  const u = user.use(), myProf = useDoc(u ? `users/${u.uid}/profile/main` : null), myRoleDoc = useDoc(u ? `roles/${u.uid}` : null), isAppLeader = ['leader', 'super_admin'].includes(myRoleDoc?.role || myProf?.appRole), { set, tracks, copy } = useSet(id), role = set?.members?.[u?.uid]?.role, editor = !copy && (role === 'owner' || role === 'editor' || isAppLeader);
   const live = useDoc(role && !copy ? 'live/' + id : null), netOn = useNet(), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [order, setOrder] = useState(false), [away, setAway] = useState(false), [edit, setEdit] = useState(null);
   useEffect(() => { const t = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 15000); return () => clearInterval(t); }, []);
   const on = live?.active && Date.now() - live.stamp < 6 * 3600e3, leading = on && live.session === session, following = on && !leading && !away;
@@ -357,12 +359,13 @@ export function Settings({ onClose }) {
     {tab === 'you' && <>{u && <form class="field" onSubmit={attempt(async e => { e.preventDefault(); await auth.rename(name.trim() || 'Someone'); toast('Name saved'); })}><span id="yn">Your name</span><span class="row tight"><input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} /><button>Save name</button></span></form>}
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="slider">App text size <output>{Math.round((p.uiScale ?? 1) * 100)}%</output><input type="range" min="0.85" max="1.3" step="0.05" value={p.uiScale ?? 1} onInput={e => setPref({ uiScale: +e.target.value })} /></label>
-      {u && <button class="self" onClick={() => { localStorage.removeItem('livingbread:onboarded:' + u.uid); onClose(); location.reload(); }}>Edit my role & profile</button>}
+      {u && <button class="self" onClick={() => { onClose(); profileModal.set(true); }}>Edit my role & profile</button>}
       {u && <button class="self" onClick={() => setAvail(true)}>Can't serve dates</button>}
       <button class="self" onClick={() => setFb(true)}>Feedback / bug report</button>
       {u && <button class="self" onClick={() => setAdminOpen(true)}>Super Admin & team roles</button>}
       {u && !isLocal && u.verified === false && <div class="hint col"><p>Your email isn't confirmed yet. You can use the app, but sharing backing tracks needs it. Look in your spam folder too.</p><button class="self" onClick={attempt(async () => { await auth.verify(); toast('Confirmation email sent'); })}>Send the email again</button></div>}
-      {u && !isLocal && <button class="self" onClick={attempt(async () => { await auth.signOut(); onClose(); go('/'); })}>Sign out</button>}</>}
+      {u && <ActiveDevicesSection />}
+      {u && !isLocal && <button class="self" onClick={attempt(async () => { await removeSession(u); await auth.signOut(); onClose(); go('/'); })}>Sign out</button>}</>}
     {tab === 'playing' && <><div class="grid2"><div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div><div class="field"><span>Hear the chords: beats on each</span><Choice label="Beats" value={p.chordBeats} onChange={chordBeats => setPref({ chordBeats })} items={[[1, '1'], [2, '2'], [4, '4']]} /></div></div>
       <label class="slider">Click volume<input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label>
       <label class="switch"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} /><span><b>Scroll with the recording</b><small>Keeps the line being sung in view.</small></span></label>

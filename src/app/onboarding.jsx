@@ -1,6 +1,8 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { auth, db, isLocal } from './store.js';
-import { Field, Modal, attempt, prefs, setPref, toast, user } from './ui.jsx';
+import { Field, Modal, attempt, setPref, store, toast, user } from './ui.jsx';
+
+export const profileModal = store(false);
 
 export const TEAM_ROLES = [
   ['vocals', 'Vocals / Worship Leader'],
@@ -22,12 +24,18 @@ const roleToInstrument = r => {
   return 'all';
 };
 
-export function ProfileSetup({ profile, onDone }) {
+export function ProfileSetup({ profile, editing = false, onDone }) {
   const u = user.use();
   const [name, setName] = useState(profile?.name || u?.name || '');
   const [role, setRole] = useState(profile?.role || '');
   const [role2, setRole2] = useState(profile?.role2 || '');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setName(profile?.name || u?.name || '');
+    setRole(profile?.role || '');
+    setRole2(profile?.role2 || '');
+  }, [profile?.name, profile?.role, profile?.role2, u?.name]);
 
   const save = attempt(async e => {
     e.preventDefault();
@@ -39,32 +47,33 @@ export function ProfileSetup({ profile, onDone }) {
         await auth.rename(cleanName).catch(() => {});
       }
       await db.set(`users/${u.uid}/profile/main`, {
+        ...(profile || {}),
         name: cleanName,
         role,
         role2: role2 || '',
         updatedAt: Date.now(),
-      });
+      }, { merge: true });
       if (role === 'vocals' || role === 'lyrics') {
         setPref({ instrument: 'all' });
       } else {
         setPref({ instrument: roleToInstrument(role) });
       }
       localStorage.setItem('livingbread:onboarded:' + u.uid, '1');
-      toast(`Welcome, ${cleanName.split(' ')[0]}!`);
+      toast(editing ? 'Profile updated' : `Welcome, ${cleanName.split(' ')[0]}!`);
       onDone?.();
     } finally {
       setBusy(false);
     }
   });
 
-  const skip = () => {
+  const cancel = () => {
     if (u?.uid) localStorage.setItem('livingbread:onboarded:' + u.uid, '1');
     onDone?.();
   };
 
   return (
-    <Modal title="Welcome to the team" onClose={skip} busy={busy}>
-      <p class="quiet">Set your display name and what you serve on so setlists and chord views fit you right away.</p>
+    <Modal title={editing ? 'Edit your profile' : 'Welcome to the team'} onClose={cancel} busy={busy}>
+      <p class="quiet">{editing ? 'Update your display name and instrument roles.' : 'Set your display name and what you serve on so setlists and chord views fit you right away.'}</p>
       <form onSubmit={save}>
         <Field label="Display name / username">
           <input required autoFocus value={name} onInput={e => setName(e.target.value)} placeholder="Your name" />
@@ -82,8 +91,8 @@ export function ProfileSetup({ profile, onDone }) {
           </select>
         </Field>
         <footer>
-          <button type="button" onClick={skip}>Skip for now</button>
-          <button class="main" disabled={busy || !role}>Save profile</button>
+          <button type="button" onClick={cancel}>{editing ? 'Cancel' : 'Skip for now'}</button>
+          <button class="main" disabled={busy || !role}>{editing ? 'Save changes' : 'Save profile'}</button>
         </footer>
       </form>
     </Modal>
