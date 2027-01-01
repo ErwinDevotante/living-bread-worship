@@ -35,7 +35,7 @@ export async function create(config) {
   const probe = () => { probing?.(); const u = au.currentUser, seen = s => { if (!s.metadata.fromCache) { probing?.(); probing = null; net.set(true); } }, quiet = () => { probing = null; }; probing = F.onSnapshot(u ? ref(`users/${u.uid}/device/check`) : F.query(F.collection(fs, 'songs'), F.where('public', '==', true), F.limit(1)), { includeMetadataChanges: true }, seen, quiet); };
   return {
     get: async p => out(await F.getDoc(ref(p))),
-    set: (p, d) => write(F.setDoc(ref(p), d)),
+    set: (p, d, o) => write(o ? F.setDoc(ref(p), d, o) : F.setDoc(ref(p), d)),
     update: (p, d) => write(F.updateDoc(ref(p), ops(d))),
     del: p => write(F.deleteDoc(ref(p))),
     watch: (p, cb, err) => F.onSnapshot(ref(p), s => { reach(s, !s.exists()); cb(out(s)); }, fail(cb, err)),

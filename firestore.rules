@@ -28,7 +28,7 @@ service cloud.firestore {
     match /app/{docId} {
       allow read: if signedIn();
       allow create: if signedIn() && docId == 'admin' && request.resource.data.superAdminUid == me();
-      allow update: if signedIn() && docId == 'admin' && isSuperAdmin();
+      allow update: if signedIn() && docId == 'admin' && (isSuperAdmin() || !('superAdminUid' in resource.data));
       allow delete: if false;
     }
 

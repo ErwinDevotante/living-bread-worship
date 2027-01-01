@@ -10,7 +10,7 @@ import { InstallCard } from './tools.jsx';
 import { Arrange, FirstSteps, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
 import { BandStrip, StageBand } from './stage-art.jsx';
 import { AdminPanel, AvailabilityPanel, CopySetlistButton, DuplicateFinder, FeedbackModal, LiveBanner, QuickMoodChips, RestedReport, SetlistQRModal, TemplatePicker } from './qol.jsx';
-import { keyChangedFromHistory, pivotChord, validatePrefsBackup } from './qol-utils.js';
+import { generateMinimalThumb, keyChangedFromHistory, pivotChord, validatePrefsBackup } from './qol-utils.js';
 import { arrange } from './flow.js';
 import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
 import { profileModal } from './onboarding.jsx';
@@ -353,7 +353,78 @@ export function Settings({ onClose }) {
   const teams = useList(u ? 'teams' : null, { where: [['memberIds', 'array-contains', u?.uid]] });
   useEffect(() => { if (u) api('/usage').then(setUse).catch(() => {}); }, [u?.uid]);
   const backup = attempt(async () => { const l = await new Promise(ok => { let off; off = db.watchList('songs', { where: [['ownerId', '==', u.uid]] }, x => { ok(x); setTimeout(() => off?.()); }); }); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-music', songs: l.map(({ id, ownerId, ownerName, ratings, trackId, ...x }) => x) }, null, 1)], { type: 'application/json' })); a.download = `Living Bread Worship songs ${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
-  const restore = attempt(async f => { if (!f) return; let j; try { j = JSON.parse(await f.text()); } catch { /* handled below */ } if (j?.app !== 'living-bread-music' || !Array.isArray(j.songs)) throw new Error('That isn\'t a backup from this app.'); if (!await confirmBox(`Add ${j.songs.length} songs?`, 'They\'re added next to the songs you already have. Nothing is replaced.', 'Add songs')) return; for (const x of j.songs) await createSong({ title: String(x.title || 'Untitled'), artist: String(x.artist || ''), key: x.key || '', bpm: +x.bpm || null, beats: +x.beats || 4, capo: +x.capo || 0, duration: +x.duration || 0, genre: String(x.genre || ''), language: String(x.language || ''), tags: (x.tags || []).map(String), chart: String(x.chart || ''), youtube: M.youtubeId(x.youtube), artwork: /^https:/.test(x.artwork) ? x.artwork : '' }); toast(`Added ${j.songs.length} songs`); });
+  const restore = attempt(async f => {
+    if (!f) return;
+    let j;
+    try { j = JSON.parse(await f.text()); } catch { /* handled below */ }
+    const inSongs = Array.isArray(j?.songs) ? j.songs : [];
+    const inSets = Array.isArray(j?.setlists) ? j.setlists : [];
+    if (j?.app !== 'living-bread-music' || (!Array.isArray(j?.songs) && !Array.isArray(j?.setlists))) {
+      throw new Error('That isn\'t a backup from this app.');
+    }
+    const label = [
+      inSongs.length && `${inSongs.length} song${inSongs.length === 1 ? '' : 's'}`,
+      inSets.length && `${inSets.length} setlist${inSets.length === 1 ? '' : 's'}`,
+    ].filter(Boolean).join(' and ');
+    if (!await confirmBox(`Add ${label}?`, 'Existing songs with the same title are reused; nothing is replaced.', 'Add')) return;
+
+    const existing = await new Promise(ok => {
+      let off;
+      off = db.watchList('songs', { where: [['ownerId', '==', u.uid]] }, x => { ok(x); setTimeout(() => off?.()); });
+    });
+    const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    const byTitle = new Map();
+    for (const s of existing) {
+      const k = norm(s.title);
+      if (k && !byTitle.has(k)) byTitle.set(k, s);
+    }
+
+    let addedSongs = 0, addedSets = 0;
+    const ensureSong = async x => {
+      const title = String(x.title || 'Untitled').trim() || 'Untitled';
+      const k = norm(title);
+      if (k && byTitle.has(k)) return byTitle.get(k);
+      const tags = Array.isArray(x.tags) ? x.tags.map(String) : [];
+      const genre = String(x.genre || '');
+      const data = {
+        title,
+        artist: String(x.artist || ''),
+        key: x.key || '',
+        bpm: +x.bpm > 0 ? +x.bpm : null,
+        beats: +x.beats || 4,
+        capo: +x.capo || 0,
+        duration: +x.duration || 0,
+        genre,
+        language: String(x.language || ''),
+        tags,
+        chart: String(x.chart || ''),
+        youtube: M.youtubeId(x.youtube),
+        artwork: /^https:/.test(x.artwork) ? x.artwork : generateMinimalThumb(title, tags, genre),
+      };
+      const id = await createSong(data);
+      const created = { ...data, id };
+      if (k) byTitle.set(k, created);
+      addedSongs++;
+      return created;
+    };
+
+    for (const x of inSongs) await ensureSong(x);
+    for (const s of inSets) {
+      const setId = await createSetlist(String(s.title || 'Untitled setlist').trim() || 'Untitled setlist', String(s.date || ''));
+      for (const it of s.items || []) {
+        const base = await ensureSong(it);
+        const cur = await db.get('setlists/' + setId);
+        await addSong(cur, { ...base, key: it.key || base.key || '', chart: it.chart || base.chart || '' }, null);
+      }
+      addedSets++;
+    }
+
+    const doneLabel = [
+      addedSongs && `${addedSongs} song${addedSongs === 1 ? '' : 's'}`,
+      addedSets && `${addedSets} setlist${addedSets === 1 ? '' : 's'}`,
+    ].filter(Boolean).join(' and ');
+    toast(doneLabel ? `Added ${doneLabel}` : 'All songs were already in your library');
+  });
   return <Modal title="Preferences" onClose={onClose} wide>
     <Tabs label="Preferences" value={tab} onChange={setTab} items={[['you', 'You'], ['playing', 'Playing'], ['storage', 'Storage']]} />
     {tab === 'you' && <>{u && <form class="field" onSubmit={attempt(async e => { e.preventDefault(); await auth.rename(name.trim() || 'Someone'); toast('Name saved'); })}><span id="yn">Your name</span><span class="row tight"><input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} /><button>Save name</button></span></form>}

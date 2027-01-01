@@ -11,7 +11,7 @@ addEventListener('online', () => net.set(true)); addEventListener('offline', () 
 
 let impl;
 export const db = {
-  get: p => impl.get(p), set: (p, d) => impl.set(p, d), update: (p, d) => impl.update(p, d), del: p => impl.del(p),
+  get: p => impl.get(p), set: (p, d, o) => impl.set(p, d, o), update: (p, d) => impl.update(p, d), del: p => impl.del(p),
   add: async (c, d) => { const id = newId(); await impl.set(`${c}/${id}`, d); return id; },
   watch: (p, cb, err) => impl.watch(p, cb, err), watchList: (c, q, cb, err) => impl.watchList(c, q, cb, err),
 };
@@ -53,7 +53,7 @@ function local() {
   const user = () => ({ uid: 'local', name: localStorage.getItem('livingbread:name') || 'You', email: '' });
   return {
     get: async p => doc(p),
-    set: async (p, d) => { docs[p] = structuredClone(d); save(); },
+    set: async (p, d, o) => { docs[p] = o?.merge && docs[p] ? { ...docs[p], ...structuredClone(d) } : structuredClone(d); save(); },
     update: async (p, d) => { if (!docs[p]) throw new Error('That item no longer exists.'); docs[p] = applyOps(docs[p], d); save(); },
     del: async p => { for (const k of Object.keys(docs)) if (k === p || k.startsWith(p + '/')) delete docs[k]; save(); },
     watch: (p, cb) => sub(() => ({ data: doc(p), cb })),

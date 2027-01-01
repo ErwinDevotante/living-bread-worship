@@ -107,13 +107,13 @@ export function AddSong({ onClose }) {
     setLeft({ lines: x.dropped, raw: x.raw }); setAway(false); setShow('look'); setStep('check');
   };
   const paste = attempt(async () => use(fromCopied(await readClipboard())));
-  const google = () => { const x = step === 'find' && !d.title ? { ...d, artwork: payloadThumb, title: q.trim() } : d; setD(x); if (x.title) setStep('check'); setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: x, step: x.title ? 'check' : step, setId: into, away: true, at: Date.now() })); } catch { /* fine */ } window.open(googled(x), '_blank', 'noopener'); };
+  const google = () => { const x = step === 'find' && !d.title ? { ...d, title: q.trim() } : d; setD(x); if (x.title) setStep('check'); setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: x, step: x.title ? 'check' : step, setId: into, away: true, at: Date.now() })); } catch { /* fine */ } window.open(googled(x), '_blank', 'noopener'); };
   const file = attempt(async f => { if (f) { const text = await fileToChart(f); use({ ...cleanChart(text), raw: text }, f.name.replace(/\.\w+$/, '')); } });
   const existing = attempt(async s => { if (!into) { done(); return go('/songs/' + s.id); } await addSong(await db.get('setlists/' + into), s, s.trackId ? await db.get('tracks/' + s.trackId) : null); toast(`Added ${s.title}`); done(); });
   const save = async (again) => {
     if (busy) return; setBusy(true);
     try {
-      const song = { ...d, title: d.title.trim() || 'Untitled', artist: d.artist.trim(), bpm: +d.bpm || null, capo: +d.capo || 0, beats: +d.beats || 4 }, id = await createSong(song);
+      const title = d.title.trim() || 'Untitled', song = { ...d, title, artist: d.artist.trim(), bpm: +d.bpm || null, capo: +d.capo || 0, beats: +d.beats || 4, artwork: d.artwork || generateMinimalThumb(title, d.tags || [], d.genre || '') }, id = await createSong(song);
       if (into) { await addSong(await db.get('setlists/' + into), { ...song, id }, null); toast(`Added to ${target?.title || 'the setlist'}`); } else toast('Song saved');
       if (again) { setD(blank); setQ(''); setLeft(null); setAway(false); setStep('find'); setBusy(false); return; }
       done(); if (!into) go('/songs/' + id);

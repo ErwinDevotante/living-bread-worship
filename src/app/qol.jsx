@@ -308,7 +308,7 @@ export function AdminPanel({ onClose, teams = [] }) {
   const friendlyErr = e => {
     const msg = String(e?.message || e || '');
     if (/permission|insufficient/i.test(msg)) {
-      return 'Firestore rules blocked this. Deploy the updated firestore.rules in Firebase Console → Firestore → Rules, then try again.';
+      return `Permission denied (${e?.code || 'rules'}). Make sure the latest firestore.rules is published and app/admin has your UID.`;
     }
     return msg || 'Could not update role.';
   };
@@ -361,7 +361,7 @@ export function AdminPanel({ onClose, teams = [] }) {
     const clean = newPin.trim();
     if (!/^\d{4,8}$/.test(clean)) return toast('PIN must be 4 to 8 digits.', true);
     try {
-      await db.set('app/admin', { pinHash: await sha256Hex(`lbw:${clean}`), updatedAt: Date.now() }, { merge: true });
+      await db.set('app/admin', { superAdminUid: adminDoc?.superAdminUid || u?.uid, superAdminName: adminDoc?.superAdminName || u?.name || 'Owner', pinHash: await sha256Hex(`lbw:${clean}`), updatedAt: Date.now() }, { merge: true });
       setNewPin('');
       toast('Admin PIN updated.');
     } catch (err) {

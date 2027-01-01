@@ -206,8 +206,19 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '1.7.3';
+export const APP_VERSION = '1.7.5';
 export const APP_CHANGELOG = [
+  ['v1.7.5', 'Session polish, full HEX songs + setlists backup import & Add Song hotfix', [
+    'Marks browser tabs inactive on pagehide/beforeunload so closed laptop sessions clear immediately',
+    'Suppresses the Signed in on another device modal during /perform and /show (stage mode)',
+    'Persists Keep both signed in in localStorage keyed by (deviceId, startedAt)',
+    'Upgraded Add from a backup (.json) to import both songs and setlists (deduplicating by title and preserving setlist keys/charts)',
+    'Fixed payloadThumb ReferenceError in Add a Song and wired auto-generated minimalist thumbnails on save',
+  ]],
+  ['v1.7.4', 'Hotfix: db.set merge support & Super Admin lockout fix', [
+    'Fixed db.set() in store.js and store-firebase.js dropping { merge: true }, which was overwriting full documents (including superAdminUid in app/admin and profile fields)',
+    'Preserved superAdminUid/superAdminName when changing the Admin PIN and added Firestore rule recovery if superAdminUid was wiped',
+  ]],
   ['v1.7.3', 'Multi-device session prompt & transparent app icon', [
     'Detects when the same account is active on another browser/device and prompts to Sign out other devices or Keep both signed in',
     'Added Active devices list and remote sign-out inside Preferences → You (offline-safe so stage devices never get kicked mid-service)',

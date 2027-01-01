@@ -5,6 +5,19 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [1.7.5] - 2027-01-02
+### Added & Fixed
+- Marks browser tabs inactive on `pagehide` / `beforeunload` so closed desktop sessions clear immediately instead of lingering for 10 minutes.
+- Suppresses the multi-device sign-out prompt while on stage in `/perform` and `/show`.
+- Persists **Keep both signed in** across page reloads (`localStorage`), while still prompting for new sessions/devices.
+- Upgraded **Add from a backup (.json)** in Preferences to import both `songs` and `setlists` (reusing matching songs by title and preserving setlist-specific transposed keys/charts).
+- Fixed a `payloadThumb` reference error when launching chord search in **Add a song**, and wired auto-generated minimalist thumbnails on save.
+
+## [1.7.4] - 2027-01-01
+### Fixed
+- Fixed `db.set()` in `src/app/store.js` and `src/app/store-firebase.js` dropping the `{ merge: true }` option, which caused partial updates (like changing the Admin PIN or saving availability/session revoke) to wipe `superAdminUid` and other fields.
+- Preserved `superAdminUid` on PIN change and updated `firestore.rules` to recover if an `app/admin` doc is missing `superAdminUid`.
+
 ## [1.7.3] - 2027-01-01
 ### Added & Updated
 - Added multi-device session detection (`users/{uid}/sessions/{deviceId}`) with a prompt to **Sign out other devices** or **Keep both signed in**, plus an **Active devices** list in **Preferences → You**.
