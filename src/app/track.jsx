@@ -69,10 +69,14 @@ export async function deleteTrack(t, everywhere) {
   else if (t.group) await api('/audio/delete', { body: { group: t.group } }).catch(console.warn);
 }
 
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const LITE_MODEL = { id: 'lite', size: 0, gpu: false, light: true, phoneSafe: true, parts: 4 };
 const ABOUT = {
+  lite: ['Phone Lite, four parts', 'Built-in fast splitter. Zero download, phone-safe and runs in seconds on iPhone Safari.'],
+  light: ['Light AI, four parts', 'Smaller neural model made for faster splits with less memory.'],
   best: ['Best sound, six parts', 'Vocals, drums, bass, guitar, piano and the rest. Needs a computer with a graphics chip.'],
   six: ['Quick, six parts', 'Works on more computers. Guitar and piano can sound rougher.'],
-  four: ['Quick, four parts', 'Vocals, drums, bass and everything else. The lightest choice.'],
+  four: ['Quick, four parts', 'Vocals, drums, bass and everything else. Best on computers.'],
 };
 /* ---------- the window where you choose what to do ---------- */
 export function TrackModal({ song, onClose }) {
@@ -82,8 +86,13 @@ export function TrackModal({ song, onClose }) {
     api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => { setUse({ allowed: false }); setShare(false); });
     (async () => {
       const g = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
-      const l = await fetch('/model/list.json').then(r => r.json()).catch(() => []);
-      setGpu(g); setModels(l); setModel((l.find(m => !m.gpu || (g && !phone)) || l[0])?.id);
+      const fetched = await fetch('/model/list.json').then(r => r.json()).catch(() => []);
+      const l = [LITE_MODEL, ...fetched.filter(m => m.id !== 'lite')];
+      const ios = isIOS();
+      const pick = (ios || phone)
+        ? (l.find(m => m.id === 'lite') || l[0])
+        : (l.find(m => m.id === 'best' && g) || l.find(m => m.id === 'six') || l.find(m => m.id === 'four') || l[0]);
+      setGpu(g); setModels(l); setModel(pick?.id);
     })();
   }, []);
   const parts = way === 'own' ? own.length : models?.find(m => m.id === model)?.parts || 4;
@@ -103,8 +112,20 @@ export function TrackModal({ song, onClose }) {
       <button class={'drop' + (drag ? ' over' : '')} onClick={() => pick.current.click()} onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) setFile(f); }}><Icon n={file ? 'music' : 'plus'} /><span><b>{file ? file.name : 'Choose a song'}</b><small>{file ? `${size(file.size)}. Press to choose another.` : 'MP3, WAV, M4A or MP4. It stays on this device while it\'s being split.'}</small></span></button>
       <input ref={pick} hidden type="file" accept={ACCEPT} onChange={e => { if (e.target.files[0]) setFile(e.target.files[0]); e.target.value = ''; }} />
       {models === undefined ? <Loading /> : !models.length ? <p class="bad">The splitting models are missing from the site. Publish the app again.</p>
-        : <fieldset class="cards"><legend>How should it be split?</legend>{models.map(m => { const off = m.gpu && !gpu; return <label key={m.id} class={off ? 'off' : ''}><input type="radio" name="model" disabled={off} checked={model === m.id} onChange={() => setModel(m.id)} /><span><b>{ABOUT[m.id]?.[0] || m.id}</b><small>{off ? 'This browser can\'t reach a graphics chip. Try Chrome or Edge on a computer.' : ABOUT[m.id]?.[1]} First use downloads {size(m.size)}.</small></span></label>; })}</fieldset>}
-      {phone && <p class="hint">Phones often run out of memory doing this. A computer is safer. Shared tracks play fine on phones afterwards.</p>}
+        : <fieldset class="cards"><legend>How should it be split?</legend>{models.map(m => {
+          const ios = isIOS();
+          const heavy = ios && !m.phoneSafe && !m.light;
+          const off = m.gpu && !gpu;
+          const dl = m.size > 0 ? ` First use downloads ${size(m.size)}.` : ' No download needed.';
+          return <label key={m.id} class={off ? 'off' : ''}>
+            <input type="radio" name="model" disabled={off} checked={model === m.id} onChange={() => setModel(m.id)} />
+            <span>
+              <b>{ABOUT[m.id]?.[0] || m.id}{m.phoneSafe ? ' · Phone-safe' : ''}</b>
+              <small>{off ? 'This browser can\'t reach a graphics chip. Try Chrome or Edge on a computer.' : ABOUT[m.id]?.[1]}{dl}{heavy ? ' May reload on iPhone Safari.' : ''}</small>
+            </span>
+          </label>;
+        })}</fieldset>}
+      {phone && <p class="hint">Phone Lite is selected by default so it stays fast and avoids Safari crashes. For studio-grade AI stems, split on a computer and share with the band.</p>}
     </> : <>
       <p>For multitracks you own or parts you split somewhere else. Choose all the files together.</p>
       <input type="file" multiple accept={ACCEPT} aria-label="Part files" onChange={e => setOwn([...e.target.files].map(f => ({ file: f, part: guess(f.name) })))} />
@@ -131,29 +152,52 @@ export function SplitPage({ id }) {
     const buf = await c.decodeAudioData(await job.file.arrayBuffer()).catch(() => { throw new Error('This file couldn\'t be read. Try an MP3 or WAV.'); });
     if (buf.duration > 15 * 60) throw new Error('Songs can be up to 15 minutes long.');
     if (buf.duration < 5) throw new Error('That recording is too short.');
-    const o = new OfflineAudioContext(2, Math.ceil(buf.duration * 44100), 44100), s = o.createBufferSource();
-    s.buffer = buf; s.connect(o.destination); s.start();
-    const r = await o.startRendering(), L = r.getChannelData(0), R = r.getChannelData(1), list = await fetch('/model/list.json').then(x => x.json());
-    const go1 = (model, force) => new Promise((ok, no) => {
-      const w = worker.current = new Worker('/splitter.js', { type: 'module' }), m = list.find(x => x.id === model); let stall;
+    const ios = isIOS();
+    const targetRate = buf.sampleRate === 44100 || !ios ? 44100 : 44100;
+    let L, R;
+    if (buf.sampleRate === targetRate && buf.numberOfChannels >= 2) {
+      L = buf.getChannelData(0).slice();
+      R = buf.getChannelData(1).slice();
+    } else {
+      const o = new OfflineAudioContext(2, Math.ceil(buf.duration * targetRate), targetRate), s = o.createBufferSource();
+      s.buffer = buf; s.connect(o.destination); s.start();
+      const r = await o.startRendering();
+      L = r.getChannelData(0).slice();
+      R = r.getChannelData(1).slice();
+    }
+    const fetched = await fetch('/model/list.json').then(x => x.json()).catch(() => []);
+    const list = [LITE_MODEL, ...fetched.filter(m => m.id !== 'lite')];
+    const startModel = list.some(x => x.id === job.model) ? job.model : 'lite';
+    const go1 = (model, force, lBuf, rBuf) => new Promise((ok, no) => {
+      const w = worker.current = new Worker('/splitter.js', { type: 'module' }), m = list.find(x => x.id === model) || LITE_MODEL; let stall;
       const fail = e => { clearTimeout(stall); w.terminate(); no(e); };
-      const other = why => { const next = list.find(x => !x.gpu); clearTimeout(stall); w.terminate(); if (!next) return no(new Error('This computer\'s graphics chip couldn\'t run the splitter.')); toast(why + ' Using the quick model instead.'); go1(next.id, force).then(ok, no); };
+      const retryWith = (nextId, why) => {
+        clearTimeout(stall); w.terminate();
+        toast(why);
+        // Re-read audio only if we transferred away the buffers
+        go1(nextId, force, L.slice(), R.slice()).then(ok, no);
+      };
       w.onerror = e => fail(new Error(e.message || 'The splitter couldn\'t start. Reload the page and try again.'));
       w.onmessage = ({ data: d }) => {
         if (d.step === 'model') say(d.saved ? 'Opening the splitter' : 'Downloading the splitter', d.at, d.saved ? '' : `${size(d.size)}, only the first time on this device`);
         if (d.step === 'warm') {
           say('Warming up', null, 'The first time takes longest');
-          // Some graphics drivers hang instead of failing.
-          if (force !== 'wasm' && navigator.gpu) stall = setTimeout(() => { if (m.gpu) other('The graphics chip stopped answering.'); else { w.terminate(); go1(model, 'wasm').then(ok, no); } }, m.gpu ? 240000 : 120000);
+          if (force !== 'wasm' && navigator.gpu) stall = setTimeout(() => { if (m.gpu) retryWith('lite', 'Graphics chip stopped answering. Using Phone Lite instead.'); else { w.terminate(); go1(model, 'wasm', L.slice(), R.slice()).then(ok, no); } }, m.gpu ? 240000 : 120000);
         }
-        if (d.step === 'ready') { clearTimeout(stall); say('Splitting', 0, d.how === 'webgpu' ? 'Using your graphics chip' : 'Working out how long this takes'); }
-        if (d.step === 'split') say('Splitting', d.at, nice(d.left));
+        if (d.step === 'ready') { clearTimeout(stall); say('Splitting', 0, d.how === 'lite' ? 'Running fast Phone Lite engine' : d.how === 'webgpu' ? 'Using your graphics chip' : 'Working out how long this takes'); }
+        if (d.step === 'split') say('Splitting', d.at, d.left > 0 ? nice(d.left) : 'Splitting smoothly…');
         if (d.step === 'done') { w.terminate(); ok(d.files); }
-        if (d.step === 'error') d.fallback ? other('The best model couldn\'t run on this graphics chip.') : fail(new Error(d.error));
+        if (d.step === 'error') {
+          if (d.liteFallback && model !== 'lite') retryWith('lite', 'AI model needed too much memory. Using Phone Lite instead.');
+          else if (d.fallback) retryWith(list.find(x => !x.gpu && x.id !== 'lite')?.id || 'lite', 'The best model couldn\'t run on this graphics chip.');
+          else fail(new Error(d.error));
+        }
       };
-      w.postMessage({ L, R, model, force });
+      const transfer = lBuf !== L ? [lBuf.buffer, rBuf.buffer] : [];
+      w.postMessage({ L: lBuf, R: rBuf, sampleRate: targetRate, model, force, fast: ios || m.light }, transfer);
     });
-    return go1(list.some(x => x.id === job.model) ? job.model : list[0].id, sessionStorage.livingbreadForce);
+    // Transfer a clean copy on the first try only if running lite; keep L/R only if fallback might be needed.
+    return startModel === 'lite' ? go1('lite', sessionStorage.livingbreadForce, L.slice(), R.slice()) : go1(startModel, sessionStorage.livingbreadForce, L, R);
   }
   async function run() {
     setErr(null); setDone(null); say('Getting ready');

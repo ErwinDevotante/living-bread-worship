@@ -2,17 +2,23 @@
 import { createMp3Encoder } from 'wasm-media-encoders';
 import { BINS, FRAMES, RATE, SEG, forward, separate, unpack } from './dsp.js';
 import { istft, stft } from './roformer.js';
-
+import { separateLite } from './lite.js';
 import { download } from './download.js';
 
 const say = m => postMessage(m);
-const manifest = async url => { const r = await fetch(url).catch(() => null); if (!r?.ok) throw new Error('The splitter files are missing from the site. Publish the app again.'); return r.json(); };
+const manifest = async url => {
+  const r = await fetch(url).catch(() => null);
+  if (!r?.ok) throw new Error('The splitter files are missing from the site. Publish the app again.');
+  return r.json();
+};
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 async function start(id, force) {
   const m = await manifest(`/model/${id}.json`);
-  const data = await download(m, (at, saved) => say({ step: 'model', at, saved, size: m.size }));
+  let data = await download(m, (at, saved) => say({ step: 'model', at, saved, size: m.size }));
   say({ step: 'warm' });
-  const gpu = force !== 'wasm' && navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  const ios = isIOS();
+  const gpu = !ios && force !== 'wasm' && navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
   if (m.gpu && !gpu && force !== 'wasm-test') throw Object.assign(new Error('no graphics'), { fallback: true });
   for (const how of gpu ? (m.gpu ? ['webgpu'] : ['webgpu', 'wasm']) : ['wasm']) {
     try {
@@ -20,8 +26,16 @@ async function start(id, force) {
       const engine = await manifest(`/ort/${how}.json`);
       ort.env.wasm.wasmBinary = (await download(engine)).buffer;
       ort.env.wasm.wasmPaths = { mjs: engine.mjs };
-      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 2) : 1;
-      const session = await ort.InferenceSession.create(data, { executionProviders: [how] });
+      // iOS Safari caps per-tab memory aggressively; multi-threaded WASM workers multiply peak RAM and trigger tab reloads.
+      ort.env.wasm.numThreads = (!ios && self.crossOriginIsolated) ? Math.min(4, Math.max(1, navigator.hardwareConcurrency || 2)) : 1;
+      if (ios) ort.env.wasm.proxy = false;
+      const opts = {
+        executionProviders: [how],
+        ...(ios || m.light ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'basic' } : {}),
+      };
+      const session = await ort.InferenceSession.create(data, opts);
+      // Free the raw model buffer immediately so peak RAM drops before inference starts.
+      data = null;
       const tensor = (d, dims) => new ort.Tensor('float32', d, dims);
       const run = m.kind === 'roformer' ? async (l, r) => {
         const s = stft(l, r), dims = [1, 2, 1025, s.T], out = await session.run({ spec_real: tensor(s.real, dims), spec_imag: tensor(s.imag, dims) });
@@ -38,32 +52,77 @@ async function start(id, force) {
         out.forEach(t => t.dispose());
         return res;
       };
-      // One noisy test piece proves this device gives real answers, not silence or garbage.
-      const noise = () => new Float32Array(m.chunk).map(() => Math.random() - 0.5), test = await run(noise(), noise());
-      let loud = 0; for (const p of test) for (let i = 0; i < m.chunk; i += 997) loud += Math.abs(p.l[i]);
-      if (!Number.isFinite(loud) || loud < 1e-3) throw new Error('bad output');
+      // Skip the extra full-chunk noise pass on iOS to save time and avoid peak memory spikes.
+      if (!ios) {
+        const noise = () => new Float32Array(m.chunk).map(() => Math.random() - 0.5), test = await run(noise(), noise());
+        let loud = 0; for (const p of test) for (let i = 0; i < m.chunk; i += 997) loud += Math.abs(p.l[i]);
+        if (!Number.isFinite(loud) || loud < 1e-3) throw new Error('bad output');
+      }
       say({ step: 'ready', how, threads: ort.env.wasm.numThreads });
       return { ...m, run, release: () => session.release() };
     } catch (e) {
       console.warn(how, e);
       if (m.gpu) throw Object.assign(new Error('graphics failed'), { fallback: true });
-      if (how === 'wasm') throw new Error('This device ran out of memory. Close other tabs, or split the song on a computer.');
+      if (how === 'wasm') throw Object.assign(new Error('This device ran out of memory for the AI model. Switching to Phone Lite.'), { liteFallback: true });
     }
   }
 }
 
-onmessage = async ({ data: { L, R, model, force } }) => {
+async function runLite(L, R, sampleRate = RATE) {
+  const parts = ['drums', 'bass', 'other', 'vocals'];
+  const began = performance.now();
+  const enc = [];
+  for (const _ of parts) {
+    const e = await createMp3Encoder();
+    e.configure({ sampleRate, channels: 2, bitrate: 96 });
+    enc.push({ e, out: [] });
+  }
+  say({ step: 'ready', how: 'lite', threads: 1 });
+  await separateLite({
+    L, R, sampleRate,
+    onBlock: (p, l, r) => {
+      const { e, out } = enc[p];
+      for (let i = 0; i < l.length; i += 44100) {
+        const end = Math.min(i + 44100, l.length);
+        out.push(e.encode([l.subarray(i, end), r.subarray(i, end)]).slice());
+      }
+    },
+    onProgress: at => say({ step: 'split', at, left: at > 0.02 ? ((performance.now() - began) / at) * (1 - at) / 1000 : 0 }),
+  });
+  return Object.fromEntries(parts.map((n, i) => [n, new Blob([...enc[i].out, enc[i].e.finalize().slice()], { type: 'audio/mpeg' })]));
+}
+
+onmessage = async ({ data: { L, R, sampleRate = RATE, model, force, fast } }) => {
   try {
+    if (model === 'lite') {
+      const files = await runLite(L, R, sampleRate);
+      say({ step: 'done', files });
+      return;
+    }
     const s = await start(model, force), began = performance.now();
     const enc = [];
-    for (const _ of s.parts) { const e = await createMp3Encoder(); e.configure({ sampleRate: RATE, channels: 2, bitrate: 128 }); enc.push({ e, out: [] }); }
+    const bitrate = fast || isIOS() ? 96 : 128;
+    for (const _ of s.parts) {
+      const e = await createMp3Encoder();
+      e.configure({ sampleRate: RATE, channels: 2, bitrate });
+      enc.push({ e, out: [] });
+    }
     await separate({
       L, R, parts: s.parts.length, chunk: s.chunk, normalize: s.kind !== 'roformer', run: s.run,
-      onBlock: (p, l, r) => { const { e, out } = enc[p]; for (let i = 0; i < l.length; i += 44100) out.push(e.encode([l.subarray(i, i + 44100), r.subarray(i, i + 44100)]).slice()); },
-      onProgress: at => say({ step: 'split', at, left: ((performance.now() - began) / at) * (1 - at) / 1000 }),
+      onBlock: (p, l, r) => {
+        const { e, out } = enc[p];
+        for (let i = 0; i < l.length; i += 44100) {
+          const end = Math.min(i + 44100, l.length);
+          out.push(e.encode([l.subarray(i, end), r.subarray(i, end)]).slice());
+        }
+      },
+      onProgress: at => say({ step: 'split', at, left: at > 0.01 ? ((performance.now() - began) / at) * (1 - at) / 1000 : 0 }),
     });
     s.release();
     const files = Object.fromEntries(s.parts.map((n, i) => [n, new Blob([...enc[i].out, enc[i].e.finalize().slice()], { type: 'audio/mpeg' })]));
     say({ step: 'done', files });
-  } catch (e) { console.error(e); say({ step: 'error', error: e.message, fallback: !!e.fallback }); }
+  } catch (e) {
+    console.error(e);
+    say({ step: 'error', error: e.message, fallback: !!e.fallback, liteFallback: !!e.liteFallback });
+  }
 };

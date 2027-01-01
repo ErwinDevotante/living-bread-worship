@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, initStore, isLocal } from './store.js';
 import * as P from './pages.jsx';
 import { SplitPage } from './track.jsx';
+import { StoragePage } from './storage.jsx';
 import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
@@ -46,6 +47,7 @@ function App() {
   else if (a === 'setlists') page = b ? <P.SetlistPage key={b} id={b} /> : <P.Setlists key={u?.uid} />;
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
   else if (a === 'show' && b) page = <Show key={b} id={b} itemId={c} />;
+  else if (a === 'storage') page = <StoragePage />;
   else if (a === 'band') page = <P.Band id={b} tab={c} />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;

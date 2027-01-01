@@ -15,7 +15,8 @@ export function store(initial) {
 }
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
-const DEFAULTS = { theme: 'auto', font: 19, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.5, showBack: 'night', showSize: 1 };
+const isPhone = matchMedia('(max-width: 760px)').matches;
+const DEFAULTS = { theme: 'auto', font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, showBack: 'night', showSize: 1 };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() { const t = prefs.get().theme; document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; }

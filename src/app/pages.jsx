@@ -8,6 +8,7 @@ import { ACTIONS, connectMidi, midi } from './midi.js';
 import { Chart, SongView } from './song.jsx';
 import { InstallCard } from './tools.jsx';
 import { Arrange, FirstSteps, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
+import { BandStrip, SlatCross, StageBand } from './stage-art.jsx';
 import { arrange } from './flow.js';
 import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
@@ -27,12 +28,12 @@ function SongRow({ s, sung, children }) {
 const until = date => { const n = Math.round((new Date(date + 'T12:00') - new Date(today() + 'T12:00')) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n < 7 ? new Date(date + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : `In ${n} days`; };
 export function Home() {
   const u = user.use(), sets = useSets(), songs = useList(u && 'songs', { where: [['ownerId', '==', u?.uid]] }), kept = pins.use(), [saving, setSaving] = useState(false), [making, setMaking] = useState(false), seen = recent.get();
-  if (!u) return <div class="page welcome"><img src="/logo.webp" alt="Jesus the Living Bread Church" width="240" height="240" /><h1>Songs for the worship team</h1><p>Chords, setlists and backing tracks for Jesus the Living Bread Church. Sign in to see this week's songs.</p><div class="row"><button class="main big" onClick={() => panel.set('signin')}>Sign in</button><Link class="btn big" to="/songs">Look at songs</Link></div></div>;
+  if (!u) return <div class="page welcome"><img src="/logo.webp" alt="Jesus the Living Bread Church" width="200" height="200" /><h1>Songs for the worship team</h1><p>Chords, setlists and backing tracks for Jesus the Living Bread Church. Sign in to see this week's songs.</p><div class="row"><button class="main big" onClick={() => panel.set('signin')}>Sign in</button><Link class="btn big" to="/songs">Look at songs</Link></div><div class="welcome-stage"><StageBand id="welcome" /></div></div>;
   if (sets === undefined) return <Loading />;
   const soon = sets.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)), next = soon[0], items = next?.items || [], late = partOfDay();
   const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   return <div class="page home"><div class="titlebar"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
-    <section class={'service ' + late}><Sky at={late} />
+    <section class={'service ' + late}><Sky at={late} /><SlatCross class="hero-cross" id="home" />
       <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
       {items.length > 0 && <ol class="hymnboard" aria-label="Songs for this service">{items.slice(0, items.length > 6 ? 5 : 6).map((i, n) => <li key={i.id}><Link to={`/perform/${next.id}/${i.id}`}><i>{n + 1}</i><b>{i.title}</b><span>{i.key || '?'}</span></Link></li>)}{items.length > 6 && <li><Link to={'/setlists/' + next.id}><b>and {items.length - 5} more</b><Icon n="next" /></Link></li>}</ol>}
       <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div>
@@ -41,9 +42,10 @@ export function Home() {
     {saving && next && <SaveBox set={next} onClose={() => setSaving(false)} />}
     <FirstSteps songs={songs} sets={sets} onAdd={() => openAdd()} onPlan={() => setMaking(true)} />
     <InstallCard />
-    <nav class="quickacts" aria-label="Shortcuts"><button onClick={() => openAdd()}><Icon n="plus" />Add a song</button><button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button><button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/band')}><Icon n="users" />Messages</button></nav>
+    <nav class="quickacts" aria-label="Shortcuts"><button onClick={() => openAdd()}><Icon n="plus" />Add a song</button><button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button><button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button></nav>
     {soon.length > 1 && <section><h2>Coming up</h2><ul class="list">{soon.slice(1, 4).map(s => <SetRow s={s} key={s.id} />)}</ul></section>}
     <section><div class="titlebar"><h2>Practice</h2><Link to="/songs">All songs</Link></div>{seen.length ? <ul class="tiles">{seen.map(s => <li key={s.id}><Link to={'/songs/' + s.id}><Art src={s.artwork} title={s.title} /><span class="names"><b>{s.title}</b><span>{s.artist}</span></span>{s.key && <span class="keytag">{s.key}</span>}</Link></li>)}</ul> : <p class="quiet">Songs you open will show up here.</p>}</section>
+    <div class="home-stage-accent" aria-hidden="true"><BandStrip /></div>
     <Verse />
     {making && <NewSetlist onClose={() => setMaking(false)} />}</div>;
 }
@@ -65,7 +67,7 @@ export function Songs() {
   const tags = [...new Set((all || []).flatMap(s => [...(s.tags || []), s.genre].filter(Boolean)))].sort();
   const list = (all || []).filter(s => has(s, q) && (!lang || s.language === lang) && (!tag || s.tags?.includes(tag) || s.genre === tag)).sort({ new: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0), az: (a, b) => a.title.localeCompare(b.title), rating: (a, b) => rating(b).avg - rating(a).avg || rating(b).n - rating(a).n, popular: (a, b) => rating(b).n - rating(a).n, rest: (a, b) => (sung[a.id] || '').localeCompare(sung[b.id] || '') }[sort]);
   const n = k => { const c = pools[k]?.filter(s => has(s, q)).length; return c ? ` ${c}` : ''; }, add = () => openAdd({ q });
-  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="row">{u && <button onClick={() => setStats(true)}><Icon n="chart" />What we sing</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
+  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="row"><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />What we sing</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
     <label class="searchbox"><Icon n="search" /><input id="find" type="search" placeholder="Search by title, artist or tag" aria-label="Search songs" value={q} onInput={e => setQ(e.target.value)} /></label>
     <div class="titlebar"><Tabs label="Which songs" value={tab} onChange={t => { setTab(t); setTag(''); setSort(x => (x === 'az' ? x : 'new')); }} items={[['mine', 'Yours' + n('mine'), !u], ['saved', 'Saved' + n('saved'), !u], ['community', 'Community' + n('community')]]} />
       <div class="row filters">{tags.length > 0 && <select aria-label="Tag or genre" value={tag} onChange={e => setTag(e.target.value)}><option value="">All tags</option>{tags.map(t => <option>{t}</option>)}</select>}{tab === 'community' && <select aria-label="Language" value={lang} onChange={e => setLang(e.target.value)}><option value="">All languages</option>{LANGS.map(l => <option>{l}</option>)}</select>}<select aria-label="Sort" value={sort} onChange={e => setSort(e.target.value)}><option value="new">Newest</option><option value="az">A to Z</option>{tab === 'mine' && <option value="rest">Not sung lately</option>}{tab === 'community' && <><option value="popular">Most rated</option><option value="rating">Top rated</option></>}</select></div></div>
@@ -357,7 +359,7 @@ export function Settings({ onClose }) {
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The band has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}
       {u && <div class="field"><span>Your songs</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /></div><small>Backups hold words, chords and details, not backing tracks.</small></div>}
-      <div class="field"><span>This device</span><div class="row"><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
+      <div class="field"><span>This device</span><div class="row"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
   </Modal>;
 }
 export function MidiPage({ onClose }) {

@@ -9,7 +9,7 @@ import { BeatLights, Mixer, cap } from './mixer.jsx';
 import { Camera } from './camera.jsx';
 import { Timing } from './timing.jsx';
 import { arrange, easyCapo, fitTrack } from './flow.js';
-import { pad } from './audio/pad.js';
+import { PAD_PRESETS, pad } from './audio/pad.js';
 
 const tape = name => /chorus|refrain|hook/i.test(name) ? 'pink' : /pre/i.test(name) ? 'orange' : /verse/i.test(name) ? 'blue' : /bridge/i.test(name) ? 'green' : 'violet';
 
@@ -275,7 +275,8 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   useEffect(() => { live?.publish?.({ section, playing, key, line: line ? { s: line.s, l: line.l } : null }); }, [section, playing, key, line, live?.leading]);
   useEffect(() => { const a = live?.at; if (!a || a.section == null) return; setSection(a.section); if (a.key) setKey(a.key); setLine(a.line || null); requestAnimationFrame(() => (a.line ? toLine(a.line) : jump(a.section))); }, [live?.at?.stamp, live?.at?.section, live?.at?.key]);
 
-  const pads = usePad(p.padVolume);
+  const [padOpen, setPadOpen] = useState(false);
+  const pads = usePad(p);
   const sounds = [...new Set(M.chartChords(chart).map(c => M.transposeChord(c.chord, shift, key)))], tip = open === 'view' && easyCapo(sounds, key);
   const names = [...new Set(M.chartChords(chart).map(c => { const t = M.transposeChord(c.chord, shift, key); return capo ? M.transposeChord(t, -capo, M.transposeKey(key, -capo)) : t; }))];
   const keys = M.isMinor(baseKey) ? M.MINOR_KEYS : M.KEYS, edit = menu.find(m => m[0] === 'edit');
@@ -289,7 +290,34 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
     {tab === 'camera' && <Camera title={song.title} beforeStart={load} start={() => { engine.seek(0); engine.play(); }} stop={() => engine.pause()} />}
     {canEdit && <div class="row"><button disabled={loading != null || !onTrack} onClick={attempt(async () => { if (await load()) { engine.pause(); setSheet(false); setOpen('timing'); } })}><Icon n="clock" />Timing</button>{onSplit && <button onClick={onSplit}>Replace track</button>}</div>}</>;
   const seek = t => { touched.current = 0; engine.seek(t); }, restart = () => { engine.seek(0); setSection(0); if (!sheet) scrollTo(0, 0); };
-  const padRow = <div class="clickrow padrow"><button aria-pressed={pads.on} onClick={() => (pads.on ? pad.stop() : pad.play(M.keyRoot(key)))}><Icon n="pad" />Pad in {key}</button><label><span>Pad volume</span><input type="range" min="0" max="1" step="0.01" aria-label="Pad volume" value={p.padVolume} onInput={e => setPref({ padVolume: +e.target.value })} /></label></div>;
+  const applyPreset = id => { const pr = PAD_PRESETS[id]; if (!pr) return; setPref({ padPreset: id, padWarmth: pr.warmth, padWeight: pr.weight, padShimmer: pr.shimmer, padAmbience: pr.ambience, padMotion: pr.motion, padMode: pr.mode, padFade: pr.fade }); };
+  const padRow = <div class="padwrap">
+    <div class="clickrow padrow">
+      <button aria-pressed={pads.on} onClick={() => (pads.on ? pad.stop() : pad.play(M.keyRoot(key)))}><Icon n="pad" />Pad in {key}</button>
+      <label><span>Pad volume</span><input type="range" min="0" max="1" step="0.01" aria-label="Pad volume" value={p.padVolume} onInput={e => setPref({ padVolume: +e.target.value })} /></label>
+      <IconBtn n="tune" label="Pad settings" aria-pressed={padOpen} onClick={() => setPadOpen(o => !o)} />
+    </div>
+    {padOpen && <div class="padpanel">
+      <div class="padpresets" role="group" aria-label="Pad preset">
+        {Object.entries(PAD_PRESETS).map(([id, pr]) => (
+          <button key={id} aria-pressed={p.padPreset === id} onClick={() => applyPreset(id)} title={pr.desc}>{pr.label}</button>
+        ))}
+      </div>
+      <div class="padmode" role="group" aria-label="Pad voicing">
+        {[['open', 'Open 5th'], ['major', 'Major'], ['minor', 'Minor']].map(([id, label]) => (
+          <button key={id} aria-pressed={(p.padMode || 'open') === id} onClick={() => setPref({ padMode: id })}>{label}</button>
+        ))}
+      </div>
+      <div class="padsliders">
+        <label><span>Warmth</span><input type="range" min="0" max="1" step="0.01" value={p.padWarmth ?? 0.42} onInput={e => setPref({ padWarmth: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Weight</span><input type="range" min="0" max="1" step="0.01" value={p.padWeight ?? 0.68} onInput={e => setPref({ padWeight: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Shimmer</span><input type="range" min="0" max="1" step="0.01" value={p.padShimmer ?? 0.25} onInput={e => setPref({ padShimmer: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Ambience</span><input type="range" min="0" max="1" step="0.01" value={p.padAmbience ?? 0.62} onInput={e => setPref({ padAmbience: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Motion</span><input type="range" min="0" max="1" step="0.01" value={p.padMotion ?? 0.35} onInput={e => setPref({ padMotion: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Fade <output>{(p.padFade ?? 3).toFixed(1)}s</output></span><input type="range" min="1" max="6" step="0.5" value={p.padFade ?? 3} onInput={e => setPref({ padFade: +e.target.value, padPreset: 'custom' })} /></label>
+      </div>
+    </div>}
+  </div>;
   const videoBox = <div class="videobox">{song.youtube ? <iframe title={`${song.title} on YouTube`} src={`https://www.youtube-nocookie.com/embed/${song.youtube}?rel=0`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <p>No video linked.{canEdit && ' Choose Edit in the menu to add one.'}</p>}</div>;
   const player = <><Choice label="Play along with" value={mode} onChange={m => { change(m); if (m === 'video') setSheet(false); }} items={[['track', 'Track'], ['scroll', 'Auto-scroll'], ['video', 'YouTube']]} />
     {mode === 'track' && !ready && <div class="offer">{onSplit ? <><p>Add the recording, and practice with any part turned down. It's free.</p><button class="main" onClick={onSplit}>Add a backing track</button></> : <p>There's no backing track. The person who added this song can add one.</p>}</div>}
@@ -349,6 +377,12 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
         : <><p>Listening for 8 seconds. Play or sing now.</p><progress value={hearing.at} aria-label="Listening" /><footer><button onClick={stopHearing}>Stop</button></footer></>}</Modal>}
   </article>;
 }
-function usePad(volume) { const [, set] = useState(0); useEffect(() => { const f = () => set(n => n + 1); pad.listeners.add(f); return () => pad.listeners.delete(f); }, []); useEffect(() => pad.setVolume(volume), [volume]); return pad; }
+function usePad(p) {
+  const [, set] = useState(0);
+  useEffect(() => { const f = () => set(n => n + 1); pad.listeners.add(f); return () => pad.listeners.delete(f); }, []);
+  useEffect(() => pad.setVolume(p.padVolume), [p.padVolume]);
+  useEffect(() => { pad.configure({ warmth: p.padWarmth ?? 0.42, weight: p.padWeight ?? 0.68, shimmer: p.padShimmer ?? 0.25, ambience: p.padAmbience ?? 0.62, motion: p.padMotion ?? 0.35, mode: p.padMode || 'open', fade: p.padFade ?? 3 }); }, [p.padWarmth, p.padWeight, p.padShimmer, p.padAmbience, p.padMotion, p.padMode, p.padFade]);
+  return pad;
+}
 function Flash() { const r = useRef(); useEffect(() => { let f, last = -2; const t = () => { const n = click.now; if (n !== last && r.current) { last = n; if (n >= 0) r.current.animate([{ opacity: n ? 0.45 : 1 }, { opacity: 0 }], { duration: 190 }); } f = requestAnimationFrame(t); }; t(); return () => cancelAnimationFrame(f); }, []); return <div class="flash" ref={r} aria-hidden="true" />; }
 function useMedia(q) { const [v, set] = useState(() => matchMedia(q).matches); useEffect(() => { const m = matchMedia(q), f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [q]); return v; }
