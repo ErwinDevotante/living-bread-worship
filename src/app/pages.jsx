@@ -173,7 +173,7 @@ export function SetlistPage({ id }) {
         <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]]} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
       : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <><p>Add songs you have, or make a new one right here.</p><div class="row"><button class="main" onClick={() => setBox('songs')}>Add songs</button><button onClick={() => openAdd({ setId: id })}>New song</button></div></>}</Empty>}
     {editor && items.length > 0 && !q && <div class="row noprint addrow"><button onClick={() => setBox('songs')}><Icon n="plus" />Add songs</button><button onClick={() => openAdd({ setId: id })}><Icon n="edit" />New song</button></div>}
-    {role && !q && {prefs.get().showPractice && <Practice set={set} />}}
+    {role && !q && prefs.get().showPractice && <Practice set={set} />}
     {!q && <Flow set={set} />}
     <Playing set={set} editor={editor} role={role} />
     {order && <Arrange set={set} item={order} onClose={() => setOrder(null)} />}
