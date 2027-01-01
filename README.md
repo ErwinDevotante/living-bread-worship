@@ -1,4 +1,4 @@
-# Living Bread Music
+# Living Bread Worship
 
 Chords, setlists and backing tracks for the worship team of Jesus the Living Bread Church.
 

@@ -276,14 +276,33 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
   useEffect(() => { const a = live?.at; if (!a || a.section == null) return; setSection(a.section); if (a.key) setKey(a.key); setLine(a.line || null); requestAnimationFrame(() => (a.line ? toLine(a.line) : jump(a.section))); }, [live?.at?.stamp, live?.at?.section, live?.at?.key]);
 
   const [padOpen, setPadOpen] = useState(false);
+  const [stageCue, setStageCue] = useState(null);
+  const cueTimer = useRef();
+  const flashCue = label => {
+    setStageCue(label);
+    clearTimeout(cueTimer.current);
+    cueTimer.current = setTimeout(() => setStageCue(null), 2600);
+  };
   const pads = usePad(p);
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !song) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: song.title || 'Song',
+        artist: `${song.artist || 'Living Bread Worship'} · Key ${key}`,
+        album: 'Living Bread Worship',
+      });
+      navigator.mediaSession.setActionHandler('play', () => engine.play());
+      navigator.mediaSession.setActionHandler('pause', () => engine.pause());
+    } catch { /* older browsers */ }
+  }, [song?.title, song?.artist, key]);
   const sounds = [...new Set(M.chartChords(chart).map(c => M.transposeChord(c.chord, shift, key)))], tip = open === 'view' && easyCapo(sounds, key);
   const names = [...new Set(M.chartChords(chart).map(c => { const t = M.transposeChord(c.chord, shift, key); return capo ? M.transposeChord(t, -capo, M.transposeKey(key, -capo)) : t; }))];
   const keys = M.isMinor(baseKey) ? M.MINOR_KEYS : M.KEYS, edit = menu.find(m => m[0] === 'edit');
   const deep = mode === 'track' && ready && <>
     <div class="row knobs"><div class="step"><span>Speed</span><div><button aria-label="Slower" onClick={() => setRate(r => Math.max(0.5, +(r - 0.05).toFixed(2)))}>-</button><button class="val" aria-label="Back to full speed" onClick={() => setRate(1)}>{Math.round(rate * 100)}%</button><button aria-label="Faster" onClick={() => setRate(r => Math.min(1.5, +(r + 0.05).toFixed(2)))}>+</button></div></div>
       <div class="step"><span>Pitch</span><div><button aria-label="Lower pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, -1)) : setTuning(t => Math.max(-12, t - 1)))}>-</button><output>{semis > 0 ? '+' + semis : semis}</output><button aria-label="Raise pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, 1)) : setTuning(t => Math.min(12, t + 1)))}>+</button></div></div>
-      <label class="check"><input type="checkbox" checked={p.linkKey} onChange={e => { setTuning(semis); setPref({ linkKey: e.target.checked }); }} />Match the chart's key</label>{loaded && <button aria-pressed={climb} onClick={toggleClimb}><Icon n="bolt" />{climb ? 'Getting faster each time' : 'Build up speed'}</button>}</div>
+      <label class="check"><input type="checkbox" checked={p.linkKey} onChange={e => { setTuning(semis); setPref({ linkKey: e.target.checked }); }} />Match the song's key</label>{p.showPractice && loaded && <button aria-pressed={climb} onClick={toggleClimb}><Icon n="bolt" />{climb ? 'Getting faster each time' : 'Build up speed'}</button>}</div>
     <Tabs label="Track player" value={tab} onChange={setTab} items={[['mixer', 'Mixer'], ['lyrics', 'Lyrics'], ['camera', 'Camera']]} />
     {tab === 'mixer' && (loaded ? <Mixer trackId={track.id} clicking={clicking} onClick={toggleClick} /> : <button onClick={attempt(load)} disabled={loading != null}>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : 'Open the mixer'}</button>)}
     {tab === 'lyrics' && <><p>Chords are hidden, so singers see only the words.</p><label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label></>}
@@ -315,6 +334,19 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
         <label><span>Ambience</span><input type="range" min="0" max="1" step="0.01" value={p.padAmbience ?? 0.62} onInput={e => setPref({ padAmbience: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Motion</span><input type="range" min="0" max="1" step="0.01" value={p.padMotion ?? 0.35} onInput={e => setPref({ padMotion: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Fade <output>{(p.padFade ?? 3).toFixed(1)}s</output></span><input type="range" min="1" max="6" step="0.5" value={p.padFade ?? 3} onInput={e => setPref({ padFade: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Low-cut <output>{Math.round(p.padHpf ?? 75)}Hz</output></span><input type="range" min="45" max="180" step="5" value={p.padHpf ?? 75} onInput={e => setPref({ padHpf: +e.target.value, padPreset: 'custom' })} /></label>
+      </div>
+      <div class="padswell" role="group" aria-label="Worship chord swells">
+        <span class="quiet">Swell:</span>
+        {[['I', [0, 4, 7, 12]], ['IV', [5, 9, 12, 17]], ['V', [7, 11, 14, 19]], ['vi', [9, 12, 16, 21]]].map(([deg, ints]) => (
+          <button key={deg} type="button" onClick={() => pad.swellChord(ints, M.keyRoot(key))}>{deg}</button>
+        ))}
+      </div>
+      <div class="stagecues" role="group" aria-label="Stage cues">
+        <span class="quiet">Cue:</span>
+        {['Chorus', 'Bridge', 'Tag', 'Soft', 'Build', 'Break', 'Repeat', 'Free'].map(c => (
+          <button key={c} type="button" onClick={() => flashCue(c)}>{c}</button>
+        ))}
       </div>
     </div>}
   </div>;
@@ -328,11 +360,11 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
       <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
     </>}{padRow}</>;
-  return <article class="song">
+  return <article class="song">{stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
       <button onClick={() => setOpen('view')}><Icon n="view" />View</button>{action}
-      <Menu items={[...menu, ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print the chart', () => print()]]} /></header>
+      <Menu items={[...menu, ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]]} /></header>
     <div class="score" ref={score}>
       {key !== baseKey && <p class="cue keyed"><span>Shown in {key}. The original is {baseKey}.</span><button onClick={() => setKey(baseKey)}>Back to {baseKey}</button>{onKey && <button onClick={attempt(() => onKey(key, shift))}>Save in {key}</button>}</p>}
       {mine?.text && <button class="mynote" onClick={() => setWriting(mine.text)}><Icon n="note" /><span>{mine.text}</span></button>}
@@ -341,7 +373,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}
       {chart.sections.length
         ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
-        : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'The person who added this song hasn\'t added them.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add the chart</button>}</div>}
+        : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'The person who added this song hasn\'t added them.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
       {next && <button class="nextsong" onClick={next.go}><span>Next song</span><b>{next.title}</b><Icon n="next" /></button>}
     </div>
 
@@ -362,7 +394,7 @@ export function SongView({ song, track: recorded, canEdit, onTrack, onSplit, onK
         <label class="field"><span>Capo</span><select value={capo} onChange={e => setCapo(+e.target.value)}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i ? `Fret ${i}` : 'No capo'}</option>)}</select></label>
         <div class="field"><span>Layout</span><Choice label="Layout" value={p.columns} onChange={columns => setPref({ columns })} items={[[1, 'One column'], [2, 'Two']]} /></div>
         <div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div></div>
-      <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']]} /></div>
+      <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label>
       {tip && tip.saves > 0.8 && tip.capo !== capo && <div class="hint row spread"><span>Capo {tip.capo} is easier on guitar: {tip.shapes.slice(0, 5).join(', ')}.</span><button onClick={() => setCapo(tip.capo)}>Use capo {tip.capo}</button></div>}
       <footer><button class="main" onClick={() => setOpen(null)}>Done</button></footer></Modal>}
@@ -381,7 +413,7 @@ function usePad(p) {
   const [, set] = useState(0);
   useEffect(() => { const f = () => set(n => n + 1); pad.listeners.add(f); return () => pad.listeners.delete(f); }, []);
   useEffect(() => pad.setVolume(p.padVolume), [p.padVolume]);
-  useEffect(() => { pad.configure({ warmth: p.padWarmth ?? 0.42, weight: p.padWeight ?? 0.68, shimmer: p.padShimmer ?? 0.25, ambience: p.padAmbience ?? 0.62, motion: p.padMotion ?? 0.35, mode: p.padMode || 'open', fade: p.padFade ?? 3 }); }, [p.padWarmth, p.padWeight, p.padShimmer, p.padAmbience, p.padMotion, p.padMode, p.padFade]);
+  useEffect(() => { pad.configure({ warmth: p.padWarmth ?? 0.42, weight: p.padWeight ?? 0.68, shimmer: p.padShimmer ?? 0.25, ambience: p.padAmbience ?? 0.62, motion: p.padMotion ?? 0.35, mode: p.padMode || 'open', fade: p.padFade ?? 3, hpf: p.padHpf ?? 75 }); }, [p.padWarmth, p.padWeight, p.padShimmer, p.padAmbience, p.padMotion, p.padMode, p.padFade, p.padHpf]);
   return pad;
 }
 function Flash() { const r = useRef(); useEffect(() => { let f, last = -2; const t = () => { const n = click.now; if (n !== last && r.current) { last = n; if (n >= 0) r.current.animate([{ opacity: n ? 0.45 : 1 }, { opacity: 0 }], { duration: 190 }); } f = requestAnimationFrame(t); }; t(); return () => cancelAnimationFrame(f); }, []); return <div class="flash" ref={r} aria-hidden="true" />; }

@@ -1,5 +1,5 @@
 // Song search across free public catalogues. Details only: title, artist, artwork, length, tempo.
-const ua = { 'User-Agent': 'LivingBreadMusic/2.0 (church setlist app)' };
+const ua = { 'User-Agent': 'LivingBreadWorship/2.1 (church setlist app)' };
 
 async function itunes(q) {
   const r = await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=20&term=${encodeURIComponent(q)}`, { headers: ua });

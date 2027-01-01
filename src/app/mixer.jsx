@@ -34,6 +34,10 @@ export function Mixer({ trackId, clicking, onClick }) {
   return <div class="mixer">
     <div class="row quick">{quick.map(([n, f]) => <button key={n} aria-pressed={same(f)} onClick={() => only(f)}>{n}</button>)}
       <label>Practice without<select value={muted.length === 1 ? muted[0] : ''} onChange={e => only(n => n !== e.target.value)}><option value="">nobody</option>{engine.stems.map(s => <option value={s.name}>{s.name}</option>)}</select></label></div>
+    <div class="row quick tech">
+      <button aria-pressed={!!p.monoCheck} onClick={() => { const next = !p.monoCheck; setPref({ monoCheck: next }); engine.setMonoCheck(next); }}>Mono check</button>
+      <button aria-pressed={p.limiter !== false} onClick={() => { const next = p.limiter === false; setPref({ limiter: next }); engine.setLimiter(next); }}>Safety limiter</button>
+    </div>
     <div class="board">{engine.stems.map(s => <Channel key={trackId + s.name} s={s} pan={pan} onChange={change} />)}
       <div class="chan click" role="group" aria-label="Click"><button class="m on" aria-pressed={clicking} onClick={onClick}>{clicking ? 'On' : 'Off'}</button><span /><Fader label="Click volume" value={p.clickVolume} home={0.6} onInput={v => setPref({ clickVolume: Math.min(1.25, v) })} />{pan && <span class="pan" />}<b>Click</b></div>
       <div class="chan master" role="group" aria-label="All"><button aria-pressed={pan} onClick={() => setPan(!pan)}>Pan</button><button onClick={() => { for (const s of engine.stems) Object.assign(s.mix, { gain: 1, pan: 0, mute: false, solo: false }); engine.master.gain.value = 1; setMaster(1); change(); }}>Reset</button><Fader label="Overall volume" value={master} onInput={v => { setMaster(v); engine.master.gain.value = v; }} />{pan && <span class="pan" />}<b>All</b></div></div>

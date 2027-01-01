@@ -34,6 +34,7 @@ export const PAD_DEFAULTS = {
   motion: 0.35,
   mode: 'open',
   fade: 3,
+  hpf: 75,
 };
 
 function makeWarmCurve() {
@@ -95,6 +96,12 @@ class Pad {
       this.wet = c.createGain();
       this.bus = c.createGain();
 
+      // High-pass low-cut so the pad doesn't muddy bass guitar on PA subwoofers
+      this.hpf = c.createBiquadFilter();
+      this.hpf.type = 'highpass';
+      this.hpf.frequency.value = this.settings.hpf || 75;
+      this.hpf.Q.value = 0.65;
+
       // Subtle low-shelf warmth & chest weight
       this.lowShelf = c.createBiquadFilter();
       this.lowShelf.type = 'lowshelf';
@@ -130,7 +137,8 @@ class Pad {
 
       // Routing
       this.input.connect(this.sat);
-      this.sat.connect(this.lowShelf);
+      this.sat.connect(this.hpf);
+      this.hpf.connect(this.lowShelf);
       this.lowShelf.connect(this.dry).connect(this.comp);
       this.lowShelf.connect(this.reverb).connect(this.revTone).connect(this.wet).connect(this.comp);
       this.comp.connect(this.bus).connect(c.destination);
@@ -143,7 +151,8 @@ class Pad {
   #applyBus() {
     if (!this.bus) return;
     const t = audio().currentTime;
-    const { ambience, weight } = this.settings;
+    const { ambience, weight, hpf = 75 } = this.settings;
+    if (this.hpf) this.hpf.frequency.setTargetAtTime(Math.max(40, Math.min(220, Number(hpf) || 75)), t, 0.08);
     this.bus.gain.setTargetAtTime((this.volume ** 1.85) * 1.15, t, 0.06);
     this.dry.gain.setTargetAtTime(0.85 - ambience * 0.35, t, 0.08);
     this.wet.gain.setTargetAtTime(0.25 + ambience * 0.95, t, 0.08);
@@ -300,6 +309,7 @@ class Pad {
     this.#stop();
     this.root = root;
     this.on = true;
+    if (typeof document !== "undefined") document.documentElement.dataset.pad = "on";
     this.#voice = this.#start(root);
     this.#tell();
   }
@@ -309,7 +319,33 @@ class Pad {
     if (!this.on) return;
     this.#stop();
     this.on = false;
+    if (typeof document !== "undefined") document.documentElement.dataset.pad = "off";
     this.#tell();
+  }
+
+  // Soft ambient chord swell (e.g. I, IV, V, vi) layered smoothly into the cathedral reverb bus.
+  swellChord(intervals = [0, 7, 12], root = this.root ?? 0, duration = 4.2) {
+    const c = audio(), t = c.currentTime;
+    const g = c.createGain(), lp = c.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 1150; lp.Q.value = 0.5;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 1.1);
+    g.gain.setTargetAtTime(0.0001, t + 1.6, duration * 0.42);
+    const oscs = [];
+    for (const semi of intervals) {
+      for (const cents of [-4, 4]) {
+        const o = c.createOscillator(), pan = c.createStereoPanner();
+        o.type = semi <= 0 ? 'sine' : 'triangle';
+        o.frequency.value = 440 * 2 ** ((48 + root + semi - 69) / 12);
+        o.detune.value = cents;
+        pan.pan.value = cents / 8;
+        o.connect(pan).connect(lp);
+        o.start(t);
+        oscs.push(o);
+      }
+    }
+    lp.connect(g).connect(this.out);
+    setTimeout(() => { oscs.forEach(o => { try { o.stop(); } catch {} }); try { g.disconnect(); } catch {} }, (duration + 2.5) * 1000);
   }
 
   // Moving to the next song keeps it going. Leaving the songs lets it fade smoothly.

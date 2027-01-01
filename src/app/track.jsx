@@ -114,14 +114,14 @@ export function TrackModal({ song, onClose }) {
       {models === undefined ? <Loading /> : !models.length ? <p class="bad">The splitting models are missing from the site. Publish the app again.</p>
         : <fieldset class="cards"><legend>How should it be split?</legend>{models.map(m => {
           const ios = isIOS();
-          const heavy = ios && !m.phoneSafe && !m.light;
-          const off = m.gpu && !gpu;
+          const blockedIOS = ios && !m.phoneSafe;
+          const off = blockedIOS || (m.gpu && !gpu);
           const dl = m.size > 0 ? ` First use downloads ${size(m.size)}.` : ' No download needed.';
           return <label key={m.id} class={off ? 'off' : ''}>
             <input type="radio" name="model" disabled={off} checked={model === m.id} onChange={() => setModel(m.id)} />
             <span>
-              <b>{ABOUT[m.id]?.[0] || m.id}{m.phoneSafe ? ' · Phone-safe' : ''}</b>
-              <small>{off ? 'This browser can\'t reach a graphics chip. Try Chrome or Edge on a computer.' : ABOUT[m.id]?.[1]}{dl}{heavy ? ' May reload on iPhone Safari.' : ''}</small>
+              <b>{ABOUT[m.id]?.[0] || m.id}{m.phoneSafe ? ' · Phone-safe' : blockedIOS ? ' · Computer only' : ''}</b>
+              <small>{blockedIOS ? 'Too large for iPhone Safari memory (causes tab reload). Use Phone Lite on iPhone, or run this on a computer and share.' : off ? 'This browser can\'t reach a graphics chip. Try Chrome or Edge on a computer.' : ABOUT[m.id]?.[1]}{blockedIOS ? '' : dl}</small>
             </span>
           </label>;
         })}</fieldset>}
@@ -167,7 +167,9 @@ export function SplitPage({ id }) {
     }
     const fetched = await fetch('/model/list.json').then(x => x.json()).catch(() => []);
     const list = [LITE_MODEL, ...fetched.filter(m => m.id !== 'lite')];
-    const startModel = list.some(x => x.id === job.model) ? job.model : 'lite';
+    const rawModel = list.some(x => x.id === job.model) ? job.model : 'lite';
+    const startModel = ios && rawModel !== 'lite' ? 'lite' : rawModel;
+    if (ios && rawModel !== 'lite') toast('Using Phone Lite so iPhone Safari stays stable.');
     const go1 = (model, force, lBuf, rBuf) => new Promise((ok, no) => {
       const w = worker.current = new Worker('/splitter.js', { type: 'module' }), m = list.find(x => x.id === model) || LITE_MODEL; let stall;
       const fail = e => { clearTimeout(stall); w.terminate(); no(e); };

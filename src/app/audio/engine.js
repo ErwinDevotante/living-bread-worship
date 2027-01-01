@@ -40,12 +40,29 @@ class Engine extends EventTarget {
   id = null; stems = []; duration = 0; playing = false; rate = 1; semitones = 0; loop = null;
   #base = 0; #t0 = 0; #stretch = false; #timer; #token = 0; #moving = null; #resume = false;
 
+  setMonoCheck(on) {
+    if (!this.outPan) return;
+    this.outPan.channelCount = on ? 1 : 2;
+    this.outPan.channelCountMode = on ? 'explicit' : 'max';
+    this.outPan.channelInterpretation = 'speakers';
+  }
+  setLimiter(on) {
+    if (!this.limiter) return;
+    this.limiter.threshold.value = on ? -1.5 : 0;
+    this.limiter.ratio.value = on ? 12 : 1;
+  }
   get master() {
     if (!this.out) {
       const c = audio();
       this.out = c.createGain();
       this.outPan = c.createStereoPanner();
-      this.out.connect(this.outPan).connect(c.destination);
+      this.limiter = c.createDynamicsCompressor();
+      this.limiter.threshold.value = -1.5;
+      this.limiter.knee.value = 4;
+      this.limiter.ratio.value = 12;
+      this.limiter.attack.value = 0.003;
+      this.limiter.release.value = 0.12;
+      this.out.connect(this.outPan).connect(this.limiter).connect(c.destination);
     }
     return this.out;
   }

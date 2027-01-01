@@ -4,7 +4,8 @@ import { auth, initStore, isLocal } from './store.js';
 import * as P from './pages.jsx';
 import { SplitPage } from './track.jsx';
 import { StoragePage } from './storage.jsx';
-import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, usePath, user } from './ui.jsx';
+import { ProfileSetup } from './onboarding.jsx';
+import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, useDoc, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
@@ -30,6 +31,9 @@ function Status() {
 }
 function App() {
   const path = usePath(), u = user.use(), show = notice.use(), win = panel.use(), unread = P.useUnread(), setHere = P.here.use(), shut = () => panel.set(null);
+  const profile = useDoc(u ? `users/${u.uid}/profile/main` : null);
+  const [onboardDismiss, setOnboardDismiss] = useState(false);
+  const needOnboard = u && profile !== undefined && !profile?.role && !onboardDismiss && !localStorage.getItem('livingbread:onboarded:' + u.uid);
   let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
   const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
   useEffect(() => { document.body.className = [focus ? 'focus' : '', a === 'perform' ? 'stage' : '', a === 'show' ? 'showing' : ''].join(' '); }, [focus, a]);
@@ -52,13 +56,14 @@ function App() {
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
   else page = <div class="empty"><h1>Page not found</h1><Link class="btn" to="/">Go home</Link></div>;
   return <><a class="skip" href="#main">Skip to content</a>
-    <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Music<small>Jesus the Living Bread Church</small></span></Link>
+    <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/band' && unread && <i class="dot" title="New messages" />}</Link>)}</nav>
       {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the band.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}
+    {needOnboard && <ProfileSetup profile={profile} onDone={() => setOnboardDismiss(true)} />}
     <Confirm /><Toasts /></>;
 }
 

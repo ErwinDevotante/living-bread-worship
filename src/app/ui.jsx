@@ -16,10 +16,15 @@ export function store(initial) {
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
 const isPhone = matchMedia('(max-width: 760px)').matches;
-const DEFAULTS = { theme: 'auto', font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, showBack: 'night', showSize: 1 };
+const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1 };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
-export function applyTheme() { const t = prefs.get().theme; document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; }
+export function applyTheme() {
+  const { theme: t, uiScale = 1 } = prefs.get();
+  const next = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  document.documentElement.dataset.theme = next;
+  document.documentElement.style.setProperty('--ui-scale', String(Math.max(0.85, Math.min(1.3, Number(uiScale) || 1))));
+}
 
 export function useNet() { const [v, set] = useState(net.get()); useEffect(() => { set(net.get()); return net.on(set); }, []); return v; }
 
@@ -142,3 +147,33 @@ export async function share(title, text) { try { if (navigator.share && matchMed
 const idb = () => new Promise((ok, no) => { const r = indexedDB.open('livingbread', 2); r.onupgradeneeded = () => { for (const n of ['takes', 'jobs', 'sets']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 export async function files(kind, f, write) { const d = await idb(); try { return await new Promise((ok, no) => { const t = d.transaction(kind, write ? 'readwrite' : 'readonly'), q = f(t.objectStore(kind)); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error || new Error('This device is out of storage space.')); }); } finally { d.close(); } }
 export const recent = { get: () => JSON.parse(localStorage.getItem('livingbread:recent') || '[]'), add(s) { localStorage.setItem('livingbread:recent', JSON.stringify([{ id: s.id, title: s.title, artist: s.artist || '', artwork: s.artwork || '', key: s.key || '' }, ...recent.get().filter(x => x.id !== s.id)].slice(0, 6))); }, drop(id) { localStorage.setItem('livingbread:recent', JSON.stringify(recent.get().filter(x => x.id !== id))); } };
+
+/* ---------- undo / redo history ---------- */
+export function useHistory(initial) {
+  const past = useRef([]);
+  const future = useRef([]);
+  const lastPush = useRef(0);
+  const push = (prev, immediate = false) => {
+    const now = Date.now();
+    if (!immediate && now - lastPush.current < 650) return;
+    if (past.current.at(-1) === prev) return;
+    past.current.push(prev);
+    if (past.current.length > 60) past.current.shift();
+    future.current = [];
+    lastPush.current = now;
+  };
+  const undo = current => {
+    if (!past.current.length) return null;
+    const prev = past.current.pop();
+    future.current.push(current);
+    return prev;
+  };
+  const redo = current => {
+    if (!future.current.length) return null;
+    const next = future.current.pop();
+    past.current.push(current);
+    return next;
+  };
+  const reset = () => { past.current = []; future.current = []; };
+  return { push, undo, redo, reset, canUndo: () => past.current.length > 0, canRedo: () => future.current.length > 0 };
+}
