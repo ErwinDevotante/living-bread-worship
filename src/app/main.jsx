@@ -6,7 +6,7 @@ import { SplitPage } from './track.jsx';
 import { StoragePage } from './storage.jsx';
 import { ProfileSetup, profileModal } from './onboarding.jsx';
 import { OtherDevicesPrompt, SessionWatcher } from './sessions.jsx';
-import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, panel, prefs, store, toast, useDoc, usePath, user } from './ui.jsx';
+import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, listError, panel, prefs, store, toast, useDoc, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
@@ -31,8 +31,9 @@ class Guard extends Component {
   }
 }
 function Status() {
-  const on = useNet(), f = fresh.use();
+  const on = useNet(), f = fresh.use(), dbErr = listError.use();
   if (!on) return <div class="notice warn" role="status"><p>You're offline. Saved setlists still work, and changes are sent when you're back.</p></div>;
+  if (dbErr) return <div class="notice warn" role="alert"><p>{dbErr}</p><IconBtn n="x" label="Dismiss" onClick={() => listError.set('')} /></div>;
   return f && <div class="notice" role="status"><p>A new version is ready.</p><button onClick={() => location.reload()}>Update now</button></div>;
 }
 function App() {
@@ -92,7 +93,7 @@ function App() {
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
-      {u && <Link class="avatar" to="/booth" aria-label="Tech Booth" title="Tech Booth Console"><Icon n="monitor" /></Link>}{u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
+      {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <Link class="avatar" to="/booth" aria-label="Tech Booth" title="Tech Booth Console"><Icon n="tv" /></Link>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>

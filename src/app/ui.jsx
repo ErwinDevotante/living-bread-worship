@@ -17,7 +17,7 @@ export function store(initial) {
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
 const isPhone = matchMedia('(max-width: 760px)').matches;
-const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, showVoiceMemo: false, extraChordSites: '', chordDirectories: null };
+const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, showMemo: false, showVoiceMemo: false, extraChordSites: '', chordDirectories: null };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() {
@@ -29,21 +29,103 @@ export function applyTheme() {
 
 export function useNet() { const [v, set] = useState(net.get()); useEffect(() => { set(net.get()); return net.on(set); }, []); return v; }
 
+/* ---------- shared collection cache & error banner (Spark Free optimization) ---------- */
+export const listError = store('');
+const listCache = new Map();
+function describeDbError(e) {
+  const code = String(e?.code || '');
+  const msg = String(e?.message || '');
+  if (code === 'permission-denied' || /permission|insufficient/i.test(msg)) return 'Permission denied reading church data. Check your account role or Firestore rules.';
+  if (code === 'resource-exhausted' || /quota|resource.exhausted/i.test(msg)) return 'Today\'s free Firestore quota has been reached. It resets tomorrow.';
+  if (code === 'unavailable' || /unavailable|offline/i.test(msg)) return 'Firestore is temporarily unavailable. Check your connection.';
+  return msg || 'Could not load church data.';
+}
+function retainList(coll, q, cb, onErr) {
+  const key = JSON.stringify([coll, q || {}]);
+  let entry = listCache.get(key);
+  if (!entry) {
+    entry = { data: undefined, err: null, subs: new Set(), errSubs: new Set(), off: null, stopTimer: null };
+    const start = (query, fallback = false) => db.watchList(coll, query, l => {
+      entry.data = l;
+      entry.err = null;
+      listError.set('');
+      entry.subs.forEach(fn => fn(l));
+    }, e => {
+      if (!fallback && e?.code === 'failed-precondition' && query?.order) {
+        const [f, dir] = query.order;
+        entry.off = db.watchList(coll, { where: query.where, limit: query.limit }, l => {
+          const sorted = [...l].sort((a, b) => (a[f] > b[f] ? 1 : -1) * (dir === 'desc' ? -1 : 1));
+          entry.data = sorted;
+          entry.err = null;
+          listError.set('');
+          entry.subs.forEach(fn => fn(sorted));
+        }, e2 => {
+          entry.err = e2;
+          listError.set(describeDbError(e2));
+          entry.errSubs.forEach(fn => fn(e2));
+        });
+        return;
+      }
+      entry.err = e;
+      listError.set(describeDbError(e));
+      entry.errSubs.forEach(fn => fn(e));
+    });
+    entry.off = start(q || {});
+    listCache.set(key, entry);
+  }
+  clearTimeout(entry.stopTimer);
+  entry.subs.add(cb);
+  if (onErr) entry.errSubs.add(onErr);
+  if (entry.data !== undefined) queueMicrotask(() => cb(entry.data));
+  else if (entry.err && onErr) queueMicrotask(() => onErr(entry.err));
+  return () => {
+    entry.subs.delete(cb);
+    if (onErr) entry.errSubs.delete(onErr);
+    if (!entry.subs.size) {
+      entry.stopTimer = setTimeout(() => {
+        if (!entry.subs.size) {
+          entry.off?.();
+          listCache.delete(key);
+        }
+      }, 45000);
+    }
+  };
+}
+export function readListOnce(coll, q = {}) {
+  return new Promise((ok, no) => {
+    const key = JSON.stringify([coll, q || {}]);
+    const cached = listCache.get(key);
+    if (cached && cached.data !== undefined) return ok(cached.data);
+    let done = false;
+    const off = retainList(coll, q, l => {
+      if (done) return;
+      done = true;
+      ok(l || []);
+      setTimeout(() => off());
+    }, e => {
+      if (done) return;
+      done = true;
+      no(e);
+      setTimeout(() => off());
+    });
+  });
+}
+
 /* ---------- data hooks: undefined = loading, null = missing ---------- */
 export function useDoc(path) {
   const [d, set] = useState(undefined);
-  useEffect(() => { set(undefined); if (!path) return; return db.watch(path, set); }, [path]);
+  useEffect(() => { set(undefined); if (!path) return; return db.watch(path, set, e => { if (e?.code === 'permission-denied' || e?.code === 'resource-exhausted') listError.set(describeDbError(e)); set(null); }); }, [path]);
   return d;
 }
 export function useList(coll, q) {
   const [d, set] = useState(undefined), key = coll && JSON.stringify([coll, q]);
-  useEffect(() => { set(undefined); if (!coll) return; 
-    let off = db.watchList(coll, q || {}, set, e => {
-      if (e?.code !== 'failed-precondition' || !q?.order) return set([]);
-      const [f, dir] = q.order; // the index isn't ready yet, so sort here instead
-      off = db.watchList(coll, { where: q.where, limit: q.limit }, l => set([...l].sort((a, b) => (a[f] > b[f] ? 1 : -1) * (dir === 'desc' ? -1 : 1))), () => set([]));
+  useEffect(() => {
+    set(undefined);
+    if (!coll) return;
+    return retainList(coll, q || {}, set, e => {
+      toast(describeDbError(e), true);
+      set([]);
     });
-    return () => off();
   }, [key]);
   return d;
 }
@@ -60,6 +142,8 @@ const P = {
   plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5', loop: 'M4 12V9a3 3 0 013-3h12l-3-3M20 12v3a3 3 0 01-3 3H5l3 3',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z', save: 'M6 4h12v17l-6-4-6 4z', download: 'M12 4v11M7 11l5 5 5-5M5 20h14', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
   edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', saved: 'M7 19a5 5 0 01-.5-10A6 6 0 0118 8.500a4.5 4.5 0 01-.5 10.500zM9 13.500l2.3 2.3 4-4.3', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', tv: 'M3 5h18v12H3zM8 21h8M12 17v4', pad: 'M3 9c3-4 6 4 9 0s6 4 9 0M3 15c3-4 6 4 9 0s6 4 9 0', chart: 'M4 20h16M6 20v-7M11 20V6M16 20V10', order: 'M4 6h10M4 12h10M4 18h6M18 5v13M15 15l3 3 3-3', book: 'M12 6c-2-2-5-2-8-1.500v14c3-.5 6-.5 8 1.5 2-2 5-2 8-1.500v-14C17 4 14 4 12 6zM12 6v14', check: 'M5 12.500l4.5 4.500L19 7.5', bolt: 'M13 3L5 14h6l-1 7 8-11h-6z', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 110 6 3 3 0 010-6z', minus: 'M5 12h14', file: 'M6 3h8l5 5v13H6zM14 3v5h5', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.800zM19 16v5M16.5 18.500h5', tune: 'M8 3v7a4 4 0 008 0V3M12 14v7M4 7h2M18 7h2', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4', copy: 'M8 8h12v12H8zM16 8V4H4v12h4', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', gear: 'M10.1 5.3L10.3 2.1L13.7 2.1L13.9 5.3L15.5 5.9L17.8 3.8L20.2 6.2L18.1 8.5L18.7 10.1L21.9 10.3L21.9 13.7L18.7 13.9L18.1 15.5L20.2 17.8L17.8 20.2L15.5 18.1L13.9 18.7L13.7 21.9L10.3 21.9L10.1 18.7L8.5 18.1L6.2 20.2L3.8 17.8L5.9 15.5L5.3 13.9L2.1 13.7L2.1 10.3L5.3 10.1L5.9 8.5L3.8 6.2L6.2 3.8L8.5 5.9zM12 9a3 3 0 110 6 3 3 0 010-6z', mixer: 'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M4 12h4M10 16h4M16 8h4', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
+  megaphone: 'M3 11v2a1 1 0 001 1h2l5 4v-12l-5 4H4a1 1 0 00-1 1zM14 9a4 4 0 010 6M17 6a8 8 0 010 12',
+  activity: 'M3 12h4l3-7 4 14 3-7h4',
 };
 export const Icon = ({ n, fill }) => <svg viewBox="0 0 24 24" width="20" height="20" fill={fill || (['play', 'pause'].includes(n) ? 'currentColor' : 'none')} stroke="currentColor" stroke-width={['more', 'drag'].includes(n) ? 3.4 : 2} stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d={P[n]} /></svg>;
 export const IconBtn = ({ n, label, fill, class: c = '', ...p }) => <button type="button" class={'icon ' + c} aria-label={label} title={label} {...p}><Icon n={n} fill={fill} /></button>;
@@ -140,6 +224,18 @@ export const Art = ({ src, title, song }) => {
 export const SetCover = ({ set }) => {
   const th = setlistThumbSvg(set || {});
   return <svg class="art topic-art set-thumb" viewBox="0 0 48 48" role="img" aria-label={th.label} title={th.label} dangerouslySetInnerHTML={{ __html: th.inner }} />;
+};
+export const SetDateBadge = ({ set, dp }) => {
+  const th = setlistThumbSvg(set || {});
+  return (
+    <span class="date date-year has-art" aria-hidden="true">
+      <svg class="date-bg-svg" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid slice" dangerouslySetInnerHTML={{ __html: th.inner }} />
+      <span class="date-scrim" />
+      <span class="date-fg">
+        {dp ? <><small class="d-mon">{dp.month}</small><b>{dp.day}</b><small class="d-yr">{dp.year}</small></> : <Icon n="list" />}
+      </span>
+    </span>
+  );
 };
 export const Face = ({ name, role, role2 }) => {
   const em = roleEmoji(role);

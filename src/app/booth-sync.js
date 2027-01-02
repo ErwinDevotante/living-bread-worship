@@ -1,6 +1,25 @@
 // Zero-lag local BroadcastChannel + localStorage snapshot + optional local SSE relay (OBS/Remote)
 // + optional Firestore live/{setId} sync + Chrome/Edge Window Management API second-screen detection.
 import { db, isLocal } from './store.js';
+import { companionApiOrigin } from './local-server.js';
+
+const syncErrLast = new Map();
+function reportSyncError(scope, err) {
+  const now = Date.now();
+  const prev = syncErrLast.get(scope) || 0;
+  if (now - prev < 15000) return;
+  syncErrLast.set(scope, now);
+  console.warn(`Booth sync failed (${scope}):`, err?.message || err);
+  try {
+    globalThis.dispatchEvent?.(new CustomEvent('livingbread:booth-sync-error', { detail: { scope, error: err } }));
+  } catch {}
+}
+
+export function getRelayStatus() {
+  if (companionApiOrigin()) return 'local';
+  if (!isLocal && globalThis.navigator?.onLine !== false) return 'cloud';
+  return 'offline';
+}
 
 export const chanName = setId => `livingbread:booth:${setId}`;
 export const snapKey = setId => `livingbread:onair:${setId}`;
@@ -71,16 +90,19 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
   writeLocalSnapshot(setId, safeState);
   emitBoothChannel(setId, { type: 'state', state: safeState });
 
-  // Local SSE relay (throttled lightly so rapid stepping feels instant without flooding)
-  clearTimeout(relayTimer);
-  relayTimer = setTimeout(() => {
-    const body = JSON.stringify({ state: safeState, remotePin, sections: sections.slice(0, 16) });
-    fetch(`/api/booth-state/${encodeURIComponent(setId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    }).catch(() => {});
-  }, 15);
+  // Local SSE relay (only when a companion server origin is active; never flood workers.dev)
+  const origin = companionApiOrigin();
+  if (origin) {
+    clearTimeout(relayTimer);
+    relayTimer = setTimeout(() => {
+      const body = JSON.stringify({ state: safeState, remotePin, sections: sections.slice(0, 16) });
+      fetch(`${origin}/api/booth-state/${encodeURIComponent(setId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }).catch(() => {});
+    }, 15);
+  }
 
   // Optional Firestore cloud sync for online OBS Browser Source & remote phone
   if (!isLocal) {
@@ -92,7 +114,7 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
         ...(remotePin ? { remotePin } : {}),
         boothSections: sections.slice(0, 16).map(s => ({ idx: s.idx, name: s.name, short: s.short, kind: s.kind })),
         boothStamp: Date.now(),
-      }, { merge: true }).catch(() => {});
+      }, { merge: true }).catch(err => reportSyncError(setId, err));
     }, 90);
   }
 }
@@ -106,13 +128,16 @@ export function sendStageWhisper(setId, text, from = 'Booth') {
   const stamp = clean ? Date.now() : 0;
   emitBoothChannel(setId, { type: 'whisper', direction: 'to-stage', whisper: clean, whisperStamp: stamp, whisperFrom: from });
   if (!isLocal) {
-    db.set(`live/${setId}`, { whisper: clean, whisperStamp: stamp, whisperFrom: from }, { merge: true }).catch(() => {});
+    db.set(`live/${setId}`, { whisper: clean, whisperStamp: stamp, whisperFrom: from }, { merge: true }).catch(err => reportSyncError(setId, err));
   }
-  fetch(`/api/booth-cmd/${encodeURIComponent(setId)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cmd: 'whisper', direction: 'to-stage', value: clean, from }),
-  }).catch(() => {});
+  const origin = companionApiOrigin();
+  if (origin) {
+    fetch(`${origin}/api/booth-cmd/${encodeURIComponent(setId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'whisper', direction: 'to-stage', value: clean, from }),
+    }).catch(() => {});
+  }
 }
 
 export function sendBoothWhisper(setId, text, { from = 'Stage', instrument = '' } = {}) {
@@ -122,33 +147,53 @@ export function sendBoothWhisper(setId, text, { from = 'Stage', instrument = '' 
   const stamp = Date.now();
   emitBoothChannel(setId, { type: 'whisper', direction: 'to-booth', whisper: clean, whisperStamp: stamp, whisperFrom: sender });
   if (!isLocal) {
-    db.set(`live/${setId}`, { memberWhisper: clean, memberWhisperStamp: stamp, memberWhisperFrom: sender }, { merge: true }).catch(() => {});
+    db.set(`live/${setId}`, { memberWhisper: clean, memberWhisperStamp: stamp, memberWhisperFrom: sender }, { merge: true }).catch(err => reportSyncError(setId, err));
   }
-  fetch(`/api/booth-cmd/${encodeURIComponent(setId)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cmd: 'whisper', direction: 'to-booth', value: clean, from: sender }),
-  }).catch(() => {});
+  const origin = companionApiOrigin();
+  if (origin) {
+    fetch(`${origin}/api/booth-cmd/${encodeURIComponent(setId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'whisper', direction: 'to-booth', value: clean, from: sender }),
+    }).catch(() => {});
+  }
 }
 
 /**
  * Send a remote command from /remote/:setId to /booth/:setId.
+ * Never bypasses PIN checks by falling back to unchecked Firestore writes on 404.
  */
 export async function sendRemoteCmd(setId, cmd, { value = null, pin = '' } = {}) {
-  const payload = { cmd, value, pin, stamp: Date.now() };
+  const cleanPin = String(pin || '').trim();
+  const payload = { cmd, value, pin: cleanPin, stamp: Date.now() };
   emitBoothChannel(setId, { type: 'cmd', ...payload });
-  try {
-    const res = await fetch(`/api/booth-cmd/${encodeURIComponent(setId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (res.status === 403) return { ok: false, error: 'Wrong remote PIN code.' };
-  } catch {}
-  if (!isLocal) {
-    await db.set(`live/${setId}`, { remoteCmd: payload }, { merge: true }).catch(() => {});
+  const origin = companionApiOrigin();
+  if (origin) {
+    try {
+      const res = await fetch(`${origin}/api/booth-cmd/${encodeURIComponent(setId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 403) return { ok: false, error: 'Wrong remote PIN code.' };
+      if (res.status === 404) return { ok: false, error: 'Remote relay is unavailable on this server (404). Connect the Church Companion laptop.' };
+      if (!res.ok) return { ok: false, error: 'Remote relay rejected command.' };
+      return { ok: true };
+    } catch {
+      if (isLocal) return { ok: false, error: 'Could not reach the Church Companion relay.' };
+    }
   }
-  return { ok: true };
+  if (!isLocal) {
+    if (!cleanPin) return { ok: false, error: 'Enter the Booth PIN code first.' };
+    try {
+      await db.set(`live/${setId}`, { remoteCmd: payload }, { merge: true });
+      return { ok: true };
+    } catch (err) {
+      reportSyncError(setId, err);
+      return { ok: false, error: err?.message || 'Could not send remote command.' };
+    }
+  }
+  return { ok: false, error: 'No Church Companion relay configured.' };
 }
 
 /**
@@ -156,9 +201,11 @@ export async function sendRemoteCmd(setId, cmd, { value = null, pin = '' } = {})
  */
 export function subscribeLocalRelay(setId, onEvent) {
   if (typeof EventSource === 'undefined') return () => {};
+  const origin = companionApiOrigin();
+  if (!origin) return () => {};
   let es = null;
   try {
-    es = new EventSource(`/api/booth-stream/${encodeURIComponent(setId)}`);
+    es = new EventSource(`${origin}/api/booth-stream/${encodeURIComponent(setId)}`);
     es.onmessage = e => {
       try {
         const data = JSON.parse(e.data);

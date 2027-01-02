@@ -89,7 +89,7 @@ export async function signOutOtherDevices(u, others = []) {
 export function SessionWatcher() {
   const u = user.use();
   const myId = getDeviceId();
-  const sessions = useList(u ? `users/${u.uid}/sessions` : null);
+  const sessions = useList(u ? `users/${u.uid}/sessions` : null, { limit: 50 });
   const profile = useDoc(u ? `users/${u.uid}/profile/main` : null);
 
   useEffect(() => {
@@ -183,7 +183,7 @@ export function OtherDevicesPrompt() {
 export function ActiveDevicesSection() {
   const u = user.use();
   const myId = getDeviceId();
-  const sessions = useList(u ? `users/${u.uid}/sessions` : null);
+  const sessions = useList(u ? `users/${u.uid}/sessions` : null, { limit: 50 });
   if (!u) return null;
   const active = (sessions || [])
     .filter(s => s?.deviceId && (s.deviceId === myId || (Date.now() - (s.lastSeen || 0)) <= SESSION_WINDOW_MS))

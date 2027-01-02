@@ -55,7 +55,7 @@ async function pieces(from, dir, name) {
   return { size, files };
 }
 
-await rm('dist', { recursive: true, force: true });
+if (!skip) await rm('dist', { recursive: true, force: true });
 for (const d of ['dist/model', 'dist/ort', 'dist/listen', '.model']) await mkdir(d, { recursive: true });
 await cp('public', 'dist', { recursive: true });
 await cp('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'dist/pdf.worker.min.mjs');
@@ -65,13 +65,28 @@ await cp('node_modules/signalsmith-stretch/SignalsmithStretch.mjs', 'dist/stretc
 const ready = [];
 for (const { id, url, npm, min, ...m } of MODELS) {
   let file = `.model/${id}.onnx`;
-  if (!existsSync(file)) console.log(`Getting the "${id}" splitting model`);
+  if (!skip && !existsSync(file)) console.log(`Getting the "${id}" splitting model`);
   if (npm) { await fromNpm(npm[0], `.model/${id}`); if (existsSync(`.model/${id}/${npm[1]}`)) file = `.model/${id}/${npm[1]}`; } else await get(url, file, min);
-  if (!existsSync(file)) { console.warn(`Skipping "${id}". The app will offer the other models.`); continue; }
-  const p = await pieces(file, 'model', id);
-  await writeFile(`dist/model/${id}.json`, JSON.stringify({ ...m, ...p })); ready.push({ id, size: p.size, gpu: !!m.gpu, light: !!m.light, phoneSafe: !!m.phoneSafe, kind: m.kind, parts: m.parts.length });
+  if (existsSync(file)) {
+    const p = await pieces(file, 'model', id);
+    await writeFile(`dist/model/${id}.json`, JSON.stringify({ ...m, ...p }));
+    ready.push({ id, size: p.size, gpu: !!m.gpu, light: !!m.light, phoneSafe: !!m.phoneSafe, kind: m.kind, parts: m.parts.length });
+  } else if (skip && existsSync(`dist/model/${id}.json`)) {
+    try {
+      const existing = JSON.parse(await readFile(`dist/model/${id}.json`, 'utf8'));
+      const allPiecesOk = Array.isArray(existing.files) && existing.files.length > 0 && existing.files.every(f => existsSync('dist' + f));
+      if (allPiecesOk) {
+        ready.push({ id, size: existing.size, gpu: !!m.gpu, light: !!m.light, phoneSafe: !!m.phoneSafe, kind: m.kind, parts: m.parts.length });
+        continue;
+      }
+    } catch {}
+    console.warn(`Skipping "${id}" (incomplete local cache).`);
+  } else {
+    console.warn(`Skipping "${id}". The app will offer the other models.`);
+  }
 }
-if (!ready.length) throw new Error('No splitting model could be downloaded. Check the connection and build again.');
+if (!ready.length && !skip) throw new Error('No splitting model could be downloaded. Check the connection and build again.');
+if (!ready.length) console.warn('No ONNX splitting models cached locally; Phone Lite remains available.');
 await writeFile('dist/model/list.json', JSON.stringify(ready));
 
 // The listener that times the words. Whisper base when it's reachable, the smaller tiny otherwise.

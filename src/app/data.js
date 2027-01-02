@@ -1,6 +1,6 @@
 import * as M from './music.js';
 import { db, isLocal, newId, union } from './store.js';
-import { useDoc, useList, user } from './ui.jsx';
+import { readListOnce, useDoc, useList, user } from './ui.jsx';
 import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
 import { reconcileSetlistItems } from './qol-utils.js';
 
@@ -62,7 +62,7 @@ export function useAppRole() {
 
 export function useDirectory() {
   const u = user.use();
-  const list = useList(u ? 'directory' : null);
+  const list = useList(u ? 'directory' : null, { limit: 200 });
   return (list || []).filter(m => m && (m.uid || m.id)).map(m => ({ ...m, id: m.id || m.uid, uid: m.uid || m.id }));
 }
 
@@ -147,46 +147,50 @@ export async function createSetlist(rawTitle, date, opts = {}) {
 }
 
 export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u, appRole) {
-  if (!song?.id) return;
-  const sets = await new Promise(ok => {
-    let off;
-    off = db.watchList('setlists', { limit: 300 }, x => { ok(x || []); setTimeout(() => off?.()); });
-  });
+  if (!song?.id) return 0;
+  const sets = await readListOnce('setlists', { limit: 300 }).catch(() => []);
   const dropSet = new Set(replaceIds);
+  let updated = 0;
   for (const st of sets) {
     if (!st.items?.length) continue;
     const { items, changed } = reconcileSetlistItems(st, [song]);
-    const hitMatch = items.some(it => it.songId === song.id || dropSet.has(it.songId));
-    if (changed || hitMatch) {
-      if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || st.members?.[u?.uid]?.role) {
-        const fixed = items.map(it => dropSet.has(it.songId) ? { ...it, songId: song.id } : it);
-        await db.update('setlists/' + st.id, { items: fixed, updatedAt: Date.now() }).catch(() => {});
-      }
+    const hasDropped = items.some(it => dropSet.has(it.songId));
+    if (!changed && !hasDropped) continue;
+    if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || ['owner', 'editor'].includes(st.members?.[u?.uid]?.role)) {
+      const fixed = items.map(({ changed: _c, ...it }) => (dropSet.has(it.songId) ? { ...it, songId: song.id } : it));
+      await db.update('setlists/' + st.id, { items: fixed, updatedAt: Date.now() }).catch(() => {});
+      updated++;
     }
   }
+  return updated;
 }
 
+const syncedSig = new Set();
 export async function syncAllSetlistsWithLibrary(songs = [], sets = [], u, appRole) {
-  if (!songs.length || !sets.length) return;
+  if (!u || !sets.length) return 0;
+  let updated = 0;
   for (const st of sets) {
-    if (!st.items?.length) continue;
-    const { items, changed } = reconcileSetlistItems(st, songs);
-    let titleChanged = false;
-    let nextTitle = st.title;
-    if (shouldRenameSundaySetlist(st)) {
-      nextTitle = DEFAULT_SUNDAY_SETLIST_TITLE;
-      titleChanged = true;
+    const canEdit = st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || ['owner', 'editor'].includes(st.members?.[u?.uid]?.role);
+    if (!canEdit) continue;
+    const sig = `${st.id}:${st.updatedAt || 0}:${st.title || ''}:${songs.length}`;
+    if (syncedSig.has(sig)) continue;
+    syncedSig.add(sig);
+
+    const hasItems = Boolean(st.items?.length && songs.length);
+    const { items, changed } = hasItems ? reconcileSetlistItems(st, songs) : { items: st.items || [], changed: false };
+    const titleChanged = shouldRenameSundaySetlist(st);
+    if (!changed && !titleChanged) continue;
+
+    const patch = { updatedAt: Date.now() };
+    if (changed) patch.items = items.map(({ changed: _c, ...it }) => it);
+    if (titleChanged) {
+      patch.title = DEFAULT_SUNDAY_SETLIST_TITLE;
+      patch.customTitle = false;
     }
-    if (changed || titleChanged) {
-      if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || st.members?.[u?.uid]?.role) {
-        await db.update('setlists/' + st.id, {
-          items,
-          ...(titleChanged ? { title: nextTitle, customTitle: false } : {}),
-          updatedAt: Date.now(),
-        }).catch(() => {});
-      }
-    }
+    await db.update('setlists/' + st.id, patch).catch(() => {});
+    updated++;
   }
+  return updated;
 }
 // Rewrites a chart in a new key, keeping its layout.
 export function transposeText(text, by, key) {

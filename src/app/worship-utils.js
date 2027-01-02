@@ -166,18 +166,37 @@ export function isSundayDate(dateStr = '') {
 }
 
 const MONTH_WORDS = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:embe|ember)?|dec(?:ember)?)';
+const MONTH_MAP = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const GENERIC_SUNDAY_TITLE_RE = new RegExp(
   `^(?:` +
-    `${MONTH_WORDS}\\s+\\d{1,2}(?:,?\\s*\\d{4})?\\s*[-–—]?\\s*line(?:\\s*-?\\s*up)?` +
-    `|sunday(?:\\s+(?:morning|worship(?:\\s+service)?))?` +
-    `|worship\\s+service(?:\\s+line\\s*-?\\s*up)?` +
+    `${MONTH_WORDS}\\s+\\d{1,2}(?:,?\\s*\\d{4})?\\s*[-–—]?\\s*(?:line(?:\\s*-?\\s*up)?)?` +
+    `|sunday(?:\\s+(?:morning|worship(?:\\s+service)?(?:\\s+line(?:\\s*-?\\s*up)?)?))?` +
+    `|worship(?:\\s+service)?(?:\\s+line(?:\\s*-?\\s*up)?)?` +
     `|untitled(?:\\s+setlist)?` +
   `)\\s*$`,
   'i',
 );
+const SPECIAL_EVENT_RE = /\b(camp|youth|anniversary|astound|day\s*\d|conference|retreat|revival|christmas|easter|pasko|concert|outreach|midweek|prayer\s+night)\b/i;
+
+const normMonthTypos = s => String(s || '').replace(/\bnovembe\b/gi, 'November');
+
+function titleMentionsSundayDate(title = '', fallbackDate = '') {
+  const m = normMonthTypos(title).match(new RegExp(`\\b(${MONTH_WORDS})\\s+(\\d{1,2})(?:,?\\s*(\\d{4}))?\\b`, 'i'));
+  if (!m) return false;
+  const monKey = m[1].slice(0, 3).toLowerCase();
+  const mon = MONTH_MAP[monKey];
+  const d = Number(m[2]);
+  if (mon == null || d < 1 || d > 31) return false;
+  const baseYear = parseDateParts(fallbackDate)?.year ? Number(parseDateParts(fallbackDate).year) : new Date().getFullYear();
+  const years = m[3] ? [Number(m[3])] : [baseYear, baseYear + 1];
+  return years.some(y => {
+    const dt = new Date(y, mon, d, 12, 0, 0);
+    return dt.getMonth() === mon && dt.getDate() === d && dt.getDay() === 0;
+  });
+}
 
 export function isGenericSundaySetlistTitle(title = '') {
-  const t = String(title || '').trim();
+  const t = normMonthTypos(title).trim();
   if (!t) return true;
   if (t.toLowerCase() === DEFAULT_SUNDAY_SETLIST_TITLE.toLowerCase()) return false;
   return GENERIC_SUNDAY_TITLE_RE.test(t);
@@ -187,10 +206,17 @@ export function shouldRenameSundaySetlist(set = {}) {
   if (!set || set.customTitle) return false;
   const title = String(set.title || '').trim();
   if (title === DEFAULT_SUNDAY_SETLIST_TITLE) return false;
-  if (!set.date) return false;
-  if (!isSundayDate(set.date)) return false;
-  if (/camp|youth|anniversary|astound|day\s*\d/i.test(title)) return false;
-  if (!title || isGenericSundaySetlistTitle(title) || /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}|\bline\s*-?\s*up\b|\bsunday\b|\bworship\b)/i.test(title)) {
+  if (SPECIAL_EVENT_RE.test(title)) return false;
+  if (!title) return isSundayDate(set.date || '');
+  if (isGenericSundaySetlistTitle(title)) {
+    if (isSundayDate(set.date || '') || titleMentionsSundayDate(title, set.date || '') || /\b(line\s*-?\s*up|line|novembe|sunday\s+worship(?:\s+service)?)\b/i.test(title)) {
+      return true;
+    }
+  }
+  if (titleMentionsSundayDate(title, set.date || '') && /\b(line(?:\s*-?\s*up)?|sunday|worship)\b/i.test(title)) {
+    return true;
+  }
+  if (isSundayDate(set.date || '') && /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}|\bline(?:\s*-?\s*up)?\b|\bsunday\b|\bworship\b)/i.test(title)) {
     return true;
   }
   return false;

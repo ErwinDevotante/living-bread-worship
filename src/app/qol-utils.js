@@ -247,7 +247,7 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'showVoiceMemo', 'extraChordSites', 'chordDirectories',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'showMemo', 'showVoiceMemo', 'extraChordSites', 'chordDirectories',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];

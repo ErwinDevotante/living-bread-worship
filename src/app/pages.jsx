@@ -3,7 +3,7 @@ import * as M from './music.js';
 import { auth, db, drop, isLocal, newId, remove, union } from './store.js';
 import { offline } from './audio/engine.js';
 import { EditItem, SongEdit, openAdd } from './add.jsx';
-import { LANGS, addSong, createSetlist, createSong, day, ensureMainTeam, log, newest, nextSunday, putItems, today, transposeText, useAppRole, useDirectory } from './data.js';
+import { LANGS, addSong, createSetlist, createSong, day, ensureMainTeam, log, newest, nextSunday, propagateSongToSetlists, putItems, syncAllSetlistsWithLibrary, today, transposeText, useAppRole, useDirectory } from './data.js';
 import { ACTIONS, connectMidi, midi } from './midi.js';
 import { Chart, SongView } from './song.jsx';
 import { InstallCard } from './tools.jsx';
@@ -17,18 +17,14 @@ import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
 import { profileModal } from './onboarding.jsx';
 import { ActiveDevicesSection, removeSession } from './sessions.jsx';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
-import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, useNet, user } from './ui.jsx';
+import { downloadCompanionLauncher, getCloudGpuUrl, getCompanionUrl, probeCompanion, setCloudGpuUrl, setCompanionUrl } from './local-server.js';
+import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, SetDateBadge, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, useNet, user } from './ui.jsx';
 
 const has = (s, q) => `${s.title} ${s.artist} ${(s.tags || []).join(' ')} ${s.genre || ''}`.toLowerCase().includes(q.toLowerCase());
 const mins = items => Math.round((items || []).reduce((a, s) => a + (s.duration || 240), 0) / 60);
 const Missing = ({ what }) => { const on = useNet(); return <Empty title={on ? `This ${what} isn't available` : `This ${what} isn't on this device`}><p>{on ? 'It may have been deleted, or it\'s private.' : 'You\'re offline. Connect to open it, then save it for next time.'}</p><div class="row">{!user.get() && on && <button class="main" onClick={() => panel.set('signin')}>Sign in</button>}<button onClick={() => go('/')}>Go home</button></div></Empty>; };
 
 const ago = d => { const n = Math.round((new Date(today() + 'T12:00') - new Date(d + 'T12:00')) / 864e5); return n < 1 ? 'today' : n < 7 ? `${n} day${n > 1 ? 's' : ''} ago` : n < 60 ? `${Math.round(n / 7)} week${n > 10 ? 's' : ''} ago` : `${Math.round(n / 30)} months ago`; };
-const findDirByName = (dir, rawName) => {
-  const k = String(rawName || '').trim().toLowerCase();
-  if (!k) return null;
-  return (dir || []).find(m => (m.name || '').trim().toLowerCase() === k) || (dir || []).find(m => (m.name || '').trim().toLowerCase().split(/\s+/)[0] === k) || null;
-};
 function SongRow({ s, sung, showLastSung = true, creator, children }) {
   const r = rating(s);
   const subParts = [s.artist || 'Unknown artist', showLastSung && sung && `Sung ${ago(sung)}`, creator && `by ${roleEmoji(creator.role)} ${creator.name || s.ownerName}`].filter(Boolean);
@@ -48,8 +44,7 @@ export function Home() {
     <section class={'service ' + late}><Sky at={late} />
       <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
       {items.length > 0 && <ol class="hymnboard" aria-label="Songs for this service">{items.slice(0, items.length > 6 ? 5 : 6).map((i, n) => <li key={i.id}><Link to={`/perform/${next.id}/${i.id}`}><i>{n + 1}</i><b>{i.title}</b><span>{i.key || '?'}</span></Link></li>)}{items.length > 6 && <li><Link to={'/setlists/' + next.id}><b>and {items.length - 5} more</b><Icon n="next" /></Link></li>}</ol>}
-      <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div>
-      {next && <Playing set={next} brief />}</section>
+      <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div></section>
     {items.length > 0 && <div class={p.showPractice ? 'pair' : 'single-mini'}>{p.showPractice && <ReadyCard set={next} />}<button class="minicard" onClick={() => setSaving(true)}><Icon n={kept[next.id] ? 'saved' : 'download'} /><span class="names"><b>{kept[next.id] ? 'Saved offline' : 'Save offline'}</b><span class="wrap">{kept[next.id] ? 'Works with no internet' : 'For places with no signal'}</span></span></button></div>}
     {saving && next && <SaveBox set={next} onClose={() => setSaving(false)} />}
     <InstallCard />
@@ -77,7 +72,12 @@ export function Songs() {
   const [stats, setStats] = useState(false), [showDups, setShowDups] = useState(false), [showRested, setShowRested] = useState(false), sets = useSets();
   const sung = useMemo(() => { const m = {}; for (const s of sets || []) if (s.date && s.date <= today()) for (const i of s.items || []) if (i.songId && !(m[i.songId] > s.date)) m[i.songId] = s.date; return m; }, [sets]);
   const library = useList(u ? 'songs' : 'songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
-  const saved = useList(u && `users/${u.uid}/saved`);
+  const saved = useList(u && `users/${u.uid}/saved`, u ? { limit: 400 } : null);
+  useEffect(() => {
+    if (u && Array.isArray(library) && Array.isArray(sets) && sets.length) {
+      syncAllSetlistsWithLibrary(library, sets, u, appRole).catch(() => {});
+    }
+  }, [u?.uid, appRole, library?.length, sets?.length]);
   const pools = { all: library, mine: library?.filter(s => s.ownerId === u?.uid), saved };
   const all = pools[tab];
   const tags = [...new Set((all || []).flatMap(s => [...(s.tags || []), s.genre].filter(Boolean)))].sort();
@@ -90,11 +90,13 @@ export function Songs() {
     if (!allCaps.length) return;
     if (!await confirmBox('Fix ALL CAPS titles & artists?', `Convert ${allCaps.length} song${allCaps.length > 1 ? 's' : ''} to Smart Title Case (keeping acronyms and sacred words)?`, 'Fix titles')) return;
     for (const s of allCaps) {
-      await db.update('songs/' + s.id, {
+      const patch = {
         ...(isAllCapsTitle(s.title) ? { title: smartTitleCase(s.title) } : {}),
         ...(isAllCapsTitle(s.artist) ? { artist: smartTitleCase(s.artist) } : {}),
         updatedAt: Date.now(),
-      });
+      };
+      await db.update('songs/' + s.id, patch);
+      await propagateSongToSetlists({ ...s, ...patch }, {}, u, appRole);
     }
     toast(`Updated ${allCaps.length} song${allCaps.length > 1 ? 's' : ''}`);
   });
@@ -155,13 +157,13 @@ function NewSetlist({ onClose }) {
   const [t, setT] = useState(''), [d, setD] = useState(nextSunday());
   return <Modal title="New setlist" onClose={onClose}><form onSubmit={attempt(async e => {
     e.preventDefault();
-    const raw = t.trim() || 'Untitled setlist';
-    const clean = smartTitleCase(raw);
-    const id = await createSetlist(clean, d);
+    const raw = t.trim();
+    const clean = raw ? smartTitleCase(raw) : '';
+    const id = await createSetlist(clean, d, { customTitle: Boolean(raw) });
     onClose();
-    if (clean !== raw) toast(`Created · Titled "${clean}"`, false, attempt(() => db.update('setlists/' + id, { title: raw, updatedAt: Date.now() })), 'Keep as typed');
+    if (raw && clean !== raw) toast(`Created · Titled "${clean}"`, false, attempt(() => db.update('setlists/' + id, { title: raw, customTitle: true, updatedAt: Date.now() })), 'Keep as typed');
     go('/setlists/' + id);
-  })}><Field label="Name"><input autoFocus value={t} onInput={e => setT(e.target.value)} placeholder="Sunday morning" /></Field><Field label="Date"><input type="date" value={d} onInput={e => setD(e.target.value)} /></Field><footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Create setlist</button></footer></form></Modal>;
+  })}><Field label="Name" hint="Leave blank on a Sunday for Worship Service Lineup."><input autoFocus value={t} onInput={e => setT(e.target.value)} placeholder="Worship Service Lineup" /></Field><Field label="Date"><input type="date" value={d} onInput={e => setD(e.target.value)} /></Field><footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Create setlist</button></footer></form></Modal>;
 }
 function AddToSetlist({ song, track, onClose }) {
   const u = user.get(), appRole = useAppRole(), all = useList('setlists', { limit: 300 }), l = newest((all || []).filter(s => canManageRecord(s, u, appRole)));
@@ -171,11 +173,17 @@ function AddToSetlist({ song, track, onClose }) {
 const SetRow = ({ s }) => {
   const kept = pins.use()[s.id];
   const dp = parseDateParts(s.date);
-  return <li class="item"><Link class="hit" to={'/setlists/' + s.id}><span class="date date-year" aria-hidden="true">{dp ? <><small class="d-mon">{dp.month}</small><b>{dp.day}</b><small class="d-yr">{dp.year}</small></> : <Icon n="list" />}</span><span class="names"><b>{s.title}</b><span><span class="phoneonly">{(s.items || []).length > 0 && `${s.items.length} song${s.items.length === 1 ? '' : 's'}: `}</span>{(s.items || []).slice(0, 4).map(i => i.title).join(', ') || 'No songs yet'}</span></span></Link><span class="facts wideonly">{(s.items || []).length} song{(s.items || []).length === 1 ? '' : 's'}, about {mins(s.items)} min</span>{kept && <span class="keptmark" title="Saved on this device"><Icon n="saved" /></span>}</li>;
+  return <li class="item"><Link class="hit" to={'/setlists/' + s.id}><SetDateBadge set={s} dp={dp} /><span class="names"><b>{s.title}</b><span><span class="phoneonly">{(s.items || []).length > 0 && `${s.items.length} song${s.items.length === 1 ? '' : 's'}: `}</span>{(s.items || []).slice(0, 4).map(i => i.title).join(', ') || 'No songs yet'}</span></span></Link><span class="facts wideonly">{(s.items || []).length} song{(s.items || []).length === 1 ? '' : 's'}, about {mins(s.items)} min</span>{kept && <span class="keptmark" title="Saved on this device"><Icon n="saved" /></span>}</li>;
 };
 export function Setlists() {
-  const u = user.use(), [q, setQ] = useState(''), [sort, setSort] = useState('new'), [making, setMaking] = useState(false), [tplOpen, setTplOpen] = useState(false);
+  const u = user.use(), appRole = useAppRole(), [q, setQ] = useState(''), [sort, setSort] = useState('new'), [making, setMaking] = useState(false), [tplOpen, setTplOpen] = useState(false);
   const all = useSets();
+  const songs = useList(u ? 'songs' : null, u ? { order: ['updatedAt', 'desc'], limit: 400 } : null);
+  useEffect(() => {
+    if (u && Array.isArray(all) && all.length && Array.isArray(songs)) {
+      syncAllSetlistsWithLibrary(songs, all, u, appRole).catch(() => {});
+    }
+  }, [u?.uid, appRole, all?.length, songs?.length]);
   const l = (all || [])
     .filter(s => `${s.title} ${s.date || ''} ${(s.items || []).map(i => i.title).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => {
@@ -221,23 +229,30 @@ export function SetlistPage({ id }) {
   });
   const slide = i => { if (!drag) return null; if (i === drag.i) return { transform: `translateY(${drag.dy}px)`, zIndex: 5 }; const s = i > drag.i && i <= drag.to ? -1 : i < drag.i && i >= drag.to ? 1 : 0; return { transform: `translateY(${s * drag.h}px)`, transition: 'transform .15s' }; };
   const isLive = live?.active && Date.now() - live.stamp < 6 * 3600e3;
+  const sameUserLive = isLive && live.uid === u?.uid;
   const rekey = (it, k) => attempt(() => putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, it.key ? M.semitonesBetween(it.key, k) : 0, k) } : x)), `changed ${it.title} to ${k}`))();
   return <div class="page setlist"><div class="titlebar"><div><button class="plain" onClick={() => go('/setlists')}><Icon n="back" />Setlists</button><h1>{set.title}</h1><p class="quiet">{day(set.date)}. {items.length} song{items.length === 1 ? '' : 's'}, about {mins(items)} min. By {set.ownerName}.</p></div>
-    <div class="row noprint">{items.length > 0 && <button class={'main big' + (isLive ? ' islive' : '')} onClick={() => go(`/perform/${id}/${(isLive && live.itemId) || items[0].id}`)}><Icon n="play" />{isLive ? `Join ${live.name}, live now` : 'Start'}</button>}
+    <div class="row noprint">{items.length > 0 && <button class={'main big' + (isLive ? ' islive' : '')} onClick={() => go(`/perform/${id}/${(isLive && live.itemId) || items[0].id}`)}><Icon n="play" />{sameUserLive ? 'Live on another device — Take over here' : isLive ? `Join ${live.name}, live now` : 'Start'}</button>}
       <button onClick={() => go('/booth/' + id)}><Icon n="tv" />Tech Booth</button><CopySetlistButton set={set} roster={rosterDoc?.list || []} /><button onClick={() => setBox('qr')}>QR</button>{u && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
       {u && <button class={kept ? 'kept' : ''} onClick={() => setBox('offline')}><Icon n={kept ? 'saved' : 'download'} />{saving != null ? `Saving, ${Math.round(saving * 100)}%` : kept ? 'Saved' : 'Save offline'}</button>}
       <Menu items={[['share', 'Send as a message', () => share(set.title, formatSetlistChat({ ...set, dateLabel: day(set.date), roster: rosterDoc?.list || [] }, location.origin))], set.date && ['cal', 'Add to calendar', () => toCalendar(set)], ['print', 'Print the list', () => print()], items.length > 0 && ['book', 'Print all the charts', () => setBox('book')], editor && ['gear', 'Settings', () => setBox('settings')], u && ['clock', 'Edit logs', () => setBox('logs')]]} /></div></div>
     {copy && <p class="hint">You're seeing the copy saved on this device. Changes need a connection.</p>}
-    {editor && <div class="row noprint addrow actionbar"><button class="main" onClick={() => setBox('songs')}><Icon n="plus" />Add songs</button><button onClick={() => openAdd({ setId: id })}><Icon n="edit" />New song</button></div>}
-    {items.length > 6 && <label class="searchbox noprint"><Icon n="search" /><input type="search" aria-label="Search this setlist" placeholder="Search this setlist" value={q} onInput={e => setQ(e.target.value)} /></label>}
-    {shown.length ? <ol class={'list numbered' + (drag ? ' dragging' : '')} ref={list}>{shown.map(it => { const i = items.indexOf(it); return <li class={'item' + (drag?.i === i ? ' lifted' : '')} key={it.id} style={slide(i)}>
-      {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
-      <span class="facts">{(() => { const chg = keyChangedFromHistory(it.songId, it.key, allSetsForHist || [], id); return chg ? <span class="tag warn" title={`Previously sung in ${chg.key} on ${chg.date}`}>Was {chg.key}</span> : null; })()}{(() => { const pv = i > 0 ? pivotChord(items[i - 1]?.key, it.key) : null; return pv ? <span class="pivot-tip wideonly" title={pv}>Pivot</span> : null; })()}{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
-      {editor ? <><select class="keytag" aria-label={`Key for ${it.title}`} value={it.key} onChange={e => rekey(it, e.target.value)}>{!it.key && <option value="">Key</option>}{(M.isMinor(it.key) ? M.MINOR_KEYS : M.KEYS).map(k => <option>{k}</option>)}</select>
-        <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]]} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
-      : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <><p>Add songs you have, or make a new one right here.</p><div class="row"><button class="main" onClick={() => setBox('songs')}>Add songs</button><button onClick={() => openAdd({ setId: id })}>New song</button></div></>}</Empty>}
-    {u && !q && prefs.get().showPractice && <Practice set={set} />}
-    {!q && <Flow set={set} />}
+    <div class="setlist-layout">
+      <div class="setlist-main">
+        {items.length > 6 && <label class="searchbox noprint"><Icon n="search" /><input type="search" aria-label="Search this setlist" placeholder="Search this setlist" value={q} onInput={e => setQ(e.target.value)} /></label>}
+        {shown.length ? <ol class={'list numbered' + (drag ? ' dragging' : '')} ref={list}>{shown.map(it => { const i = items.indexOf(it); return <li class={'item' + (drag?.i === i ? ' lifted' : '')} key={it.id} style={slide(i)}>
+          {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
+          <span class="facts">{(() => { const chg = keyChangedFromHistory(it.songId, it.key, allSetsForHist || [], id); return chg ? <span class="tag warn" title={`Previously sung in ${chg.key} on ${chg.date}`}>Was {chg.key}</span> : null; })()}{(() => { const pv = i > 0 ? pivotChord(items[i - 1]?.key, it.key) : null; return pv ? <span class="pivot-tip wideonly" title={pv}>Pivot</span> : null; })()}{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
+          {editor ? <><select class="keytag" aria-label={`Key for ${it.title}`} value={it.key} onChange={e => rekey(it, e.target.value)}>{!it.key && <option value="">Key</option>}{(M.isMinor(it.key) ? M.MINOR_KEYS : M.KEYS).map(k => <option>{k}</option>)}</select>
+            <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]]} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
+          : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <p>Add songs you have, or make a new one from the sidebar.</p>}</Empty>}
+      </div>
+      {(editor || (u && !q && prefs.get().showPractice) || !q) && <aside class="setlist-side noprint">
+        {editor && <div class="actionbar"><button class="main" onClick={() => setBox('songs')}><Icon n="plus" />Add songs</button><button onClick={() => openAdd({ setId: id })}><Icon n="edit" />New song</button></div>}
+        {u && !q && prefs.get().showPractice && <Practice set={set} />}
+        {!q && <Flow set={set} />}
+      </aside>}
+    </div>
     {order && <Arrange set={set} item={order} onClose={() => setOrder(null)} />}
     {box === 'qr' && <SetlistQRModal set={set} onClose={shut} />}
     {box === 'offline' && <SaveOffline set={set} tracks={tracks} onClose={shut} />}
@@ -267,33 +282,6 @@ function Book({ set, onClose }) {
 // Which setlist is open, so the Add button on phones can add straight to it.
 export const here = store(null);
 function NoteBox({ it, onSave, onClose }) { const [t, setT] = useState(it.note || ''), [w, setW] = useState(it.leads || ''); return <Modal title={it.title} onClose={onClose}><form onSubmit={attempt(async e => { e.preventDefault(); await onSave({ note: t.trim(), leads: w.trim() }); onClose(); })}><Field label="Who leads"><input value={w} onInput={e => setW(e.target.value)} placeholder="Name of the singer" /></Field><Field label="Note" hint="Shown above the chart when performing."><textarea rows="3" value={t} onInput={e => setT(e.target.value)} /></Field><footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Save</button></footer></form></Modal>; }
-const ROLES = ['Vocals', 'Backing vocals', 'Acoustic guitar', 'Electric guitar', 'Bass', 'Keys', 'Drums', 'Sound', 'Projection'];
-// Who's on for the service (shows role emojis & away-date conflict badges).
-function Playing({ set, editor, brief }) {
-  const u = user.use(), dir = useDirectory(), d = useDoc(u ? `setlists/${set.id}/private/roster` : null), [open, setOpen] = useState(false), l = d?.list || [];
-  if (!u || (!l.length && !editor)) return null;
-  const conflictFor = rawName => {
-    if (!set.date) return false;
-    return String(rawName || '').split(/\s*,\s*/).some(n => {
-      const m = findDirByName(dir, n);
-      return Array.isArray(m?.awayDates) && m.awayDates.includes(set.date);
-    });
-  };
-  if (brief) return <p class="onduty">{l.map(x => <span key={x.role + x.name}><b>{roleEmoji(x.role)} {x.name}</b> {x.role.toLowerCase()}</span>)}</p>;
-  return <section><div class="titlebar"><h2>Who's playing</h2>{editor && l.length > 0 && <button class="noprint" onClick={() => setOpen(true)}><Icon n="edit" />Change</button>}</div>
-    {l.length ? <ul class="roster">{l.map(x => { const away = conflictFor(x.name); return <li key={x.role + x.name}><span>{roleEmoji(x.role)} {x.role}</span><b>{x.name}{away && <span class="conflict-badge" title="Marked unavailable on this date">Away</span>}</b></li>; })}</ul> : <button class="self noprint" onClick={() => setOpen(true)}><Icon n="users" />Choose who's playing</button>}
-    {open && <RosterBox set={set} was={l} onClose={() => setOpen(false)} />}</section>;
-}
-function RosterBox({ set, was, onClose }) {
-  const dir = useDirectory();
-  const [l, setL] = useState(() => ROLES.map(role => ({ role, name: was.filter(x => x.role === role).map(x => x.name).join(', ') })).concat(was.filter(x => !ROLES.includes(x.role))));
-  const names = [...new Set([...(dir || []).map(m => m.name), ...Object.values(set.members || {}).map(m => m.name)].filter(Boolean))];
-  const awayNames = (raw) => String(raw || '').split(/\s*,\s*/).filter(Boolean).filter(n => {
-    const m = findDirByName(dir, n);
-    return set.date && Array.isArray(m?.awayDates) && m.awayDates.includes(set.date);
-  });
-  return <Modal title="Who's playing" onClose={onClose}><form onSubmit={attempt(async e => { e.preventDefault(); await db.set(`setlists/${set.id}/private/roster`, { list: l.filter(x => x.name.trim()).map(x => ({ role: x.role, name: x.name.trim() })) }); await log(set.id, 'changed who\'s playing'); toast('Saved'); onClose(); })}><datalist id="people">{names.map(n => <option key={n} value={n} />)}</datalist><div class="rolegrid">{l.map((x, i) => { const bad = awayNames(x.name); return <label key={x.role}><span>{roleEmoji(x.role)} {x.role}</span><div><input list="people" value={x.name} placeholder="Nobody yet" onInput={e => setL(o => o.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} />{bad.length > 0 && <small class="conflict-line">{bad.join(', ')} marked unavailable on {day(set.date)}</small>}</div></label>; })}</div><footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Save</button></footer></form></Modal>;
-}
 function PickSongs({ set, onClose }) {
   const u = user.get(), [way, setWay] = useState('all'), [q, setQ] = useState(''), [text, setText] = useState(''), [busy, setBusy] = useState(null);
   const songs = useList('songs', { order: ['updatedAt', 'desc'], limit: 400 }), allSets = useSets();
@@ -338,9 +326,9 @@ function SetlistSettings({ set, canDelete, onClose }) {
     e.preventDefault();
     const raw = t.trim() || 'Untitled setlist';
     const clean = smartTitleCase(raw);
-    await db.update(p, { title: clean, date: d, public: true, updatedAt: Date.now() });
+    await db.update(p, { title: clean, customTitle: true, date: d, public: true, updatedAt: Date.now() });
     await log(set.id, 'changed the name or date');
-    if (clean !== raw) toast(`Setlist saved · Titled "${clean}"`, false, attempt(() => db.update(p, { title: raw, updatedAt: Date.now() })), 'Keep as typed');
+    if (clean !== raw) toast(`Setlist saved · Titled "${clean}"`, false, attempt(() => db.update(p, { title: raw, customTitle: true, updatedAt: Date.now() })), 'Keep as typed');
     else toast('Setlist saved');
     onClose();
   })}><Field label="Name"><input value={t} onInput={e => setT(e.target.value)} /></Field><Field label="Date"><input type="date" value={d} onInput={e => setD(e.target.value)} /></Field>
@@ -382,7 +370,7 @@ export function Perform({ id, itemId }) {
   const t = tracks?.items?.[it.id];
   return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" onClick={() => go('/setlists/' + id)} /><i class={`sync-dot ${!netOn ? 'red' : on ? 'green' : 'amber'}`} title={!netOn ? 'Offline' : on ? 'Live synced' : 'Standby'} />{prefs.get().showClock !== false && <span class="stage-clock">{clock}</span>}{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
     <div class="pick"><IconBtn n="back" label="Previous song" disabled={i === 0 || following} onClick={() => open(i - 1)} /><select aria-label="Song" value={it.id} disabled={following} onChange={e => go(`/perform/${id}/${e.target.value}`)}>{items.map((x, n) => <option value={x.id}>{n + 1}. {x.title}</option>)}</select><IconBtn n="next" label="Next song" disabled={i === items.length - 1 || following} onClick={() => open(i + 1)} /></div>
-    <div class="row">{leading ? <><b class="livedot">You're leading</b><button onClick={stop}>Stop</button></> : on ? <><b class="livedot">{away ? `${live.name} is leading` : `Following ${live.name}`}</b><button onClick={() => setAway(!away)}>{away ? 'Follow' : 'Look around'}</button>{editor && <button onClick={() => send.current({ section: 0 })}>Lead instead</button>}</> : editor && <button class="main" onClick={() => { setAway(false); send.current({ section: 0 }); }}><Icon n="live" /><span>Lead<span class="wideonly"> the team</span></span></button>}</div></nav>
+    <div class="row">{leading ? <><b class="livedot">You're leading</b><button onClick={stop}>Stop</button></> : on ? (() => { const sameUser = live.uid === u?.uid; return <><b class="livedot">{sameUser ? 'Live on another device' : away ? `${live.name} is leading` : `Following ${live.name}`}</b>{!sameUser && <button onClick={() => setAway(!away)}>{away ? 'Follow' : 'Look around'}</button>}{(editor || sameUser) && <button class={sameUser ? 'main' : ''} onClick={() => { setAway(false); send.current({ section: 0 }); }}>{sameUser ? 'Switch lead here' : 'Lead instead'}</button>}</>; })() : editor && <button class="main" onClick={() => { setAway(false); send.current({ section: 0 }); }}><Icon n="live" /><span>Lead<span class="wideonly"> the team</span></span></button>}</div></nav>
     <SongView key={it.id} song={it} setId={id} track={t} canEdit={editor} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)], ['tv', 'Open Tech Booth', () => go(`/booth/${id}`)], ['tv', 'Show projector screen', () => go(`/show/${id}/${it.id}`)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
       onKey={editor ? async (k, by) => { await putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, by, k) } : x)), `changed ${it.title} to ${k}`); toast(`Saved in ${k}`); } : null}
       next={items[i + 1] && !following ? { title: items[i + 1].title, go: () => open(i + 1) } : null}
@@ -497,7 +485,7 @@ function PollModal({ onClose, onCreate }) {
 }
 function ShareCardModal({ onClose, onShare }) {
   const [kind, setKind] = useState('song'), [q, setQ] = useState('');
-  const songs = useList('songs', { order: ['updatedAt', 'desc'], limit: 200 });
+  const songs = useList('songs', { order: ['updatedAt', 'desc'], limit: 400 });
   const sets = useSets();
   const list = (kind === 'song' ? songs : sets) || [];
   const filtered = list.filter(x => `${x.title} ${x.artist || ''} ${x.date || ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 30);
@@ -886,12 +874,59 @@ export function Settings({ onClose }) {
       <label class="switch"><input type="checkbox" checked={p.showLastSung !== false} onChange={e => setPref({ showLastSung: e.target.checked })} /><span><b>Show "Last sung" caption</b><small>Displays "Sung X days ago" under each song in the library.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.showMoodTags} onChange={e => setPref({ showMoodTags: e.target.checked })} /><span><b>Show mood & style filter tags</b><small>Shows Fast Praise, Slow Worship, Altar, etc. on the Songs page.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.showTemplates} onChange={e => setPref({ showTemplates: e.target.checked })} /><span><b>Show setlist templates</b><small>Shows the Template button on the Setlists page.</small></span></label>
+      <label class="switch"><input type="checkbox" checked={!!(p.showMemo || p.showVoiceMemo)} onChange={e => setPref({ showMemo: e.target.checked, showVoiceMemo: e.target.checked })} /><span><b>Show voice memo recorder</b><small>Shows the private rehearsal voice memo box on song pages.</small></span></label>
       <ChordDirectoriesSetting p={p} />
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The team has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}
       {u && <div class="field"><span>Church library backup</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-prefs', prefs: prefs.get() }, null, 1)], { type: 'application/json' })); a.download = 'Living Bread Worship preferences.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }}>Export prefs</button><button onClick={() => prefPick.current.click()}>Import prefs</button><input ref={prefPick} hidden type="file" accept=".json" onChange={attempt(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const j = JSON.parse(await f.text()); const clean = validatePrefsBackup(j?.prefs || j); if (!clean || !Object.keys(clean).length) throw new Error('Invalid preferences file.'); setPref(clean); toast('Preferences restored'); })} /></div><small>Backups hold songs, setlists, words, and chords (not backing tracks).</small></div>}
+      <CompanionSettings />
       <div class="field"><span>This device</span><div class="row"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
   {avail && <AvailabilityPanel onClose={() => setAvail(false)} />}{fb && <FeedbackModal onClose={() => setFb(false)} />}{adminOpen && <AdminPanel teams={mainTeam ? [mainTeam] : []} onClose={() => setAdminOpen(false)} />}</Modal>;
+}
+
+function CompanionSettings() {
+  const [url, setUrl] = useState(() => getCompanionUrl());
+  const [gpuUrl, setGpuUrl] = useState(() => getCloudGpuUrl());
+  const [status, setStatus] = useState('');
+  const [checking, setChecking] = useState(false);
+
+  const check = async (target = url) => {
+    setChecking(true);
+    setStatus('Checking connection…');
+    try {
+      const hit = await probeCompanion(target);
+      if (hit) {
+        setUrl(hit.url);
+        setStatus(`Connected to ${hit.url}${hit.status?.capture ? ' (YouTube M4A ready)' : ''}`);
+      } else {
+        setStatus('Not found. Start the launcher on your church laptop or check the LAN IP.');
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return <div class="companion-box field">
+    <span>Church Companion (YouTube M4A & local OBS relay)</span>
+    <small>Run on your church laptop for local OBS SSE updates and direct YouTube 128 kbps M4A capture via <code>node server.mjs</code> (<code>yt-dlp</code> + <code>ffmpeg</code>).</small>
+    <div class="row tight">
+      <button type="button" onClick={() => downloadCompanionLauncher('mac')}><Icon n="download" />Mac (.command)</button>
+      <button type="button" onClick={() => downloadCompanionLauncher('win')}><Icon n="download" />Windows (.bat)</button>
+    </div>
+    <div class="row tight">
+      <input class="grow" value={url} onInput={e => setUrl(e.target.value)} placeholder="http://192.168.1.50:3000 or localhost:3000" aria-label="Church Companion URL" />
+      <button type="button" onClick={() => { setCompanionUrl(url); check(url); }} disabled={checking}>{checking ? 'Checking…' : 'Save & test'}</button>
+    </div>
+    {status && <small>{status}</small>}
+    <div class="field" style="margin-top:8px">
+      <span>Optional Cloud GPU splitter URL</span>
+      <div class="row tight">
+        <input class="grow" value={gpuUrl} onInput={e => setGpuUrl(e.target.value)} placeholder="https://your-gpu-host.example" aria-label="Cloud GPU Splitter URL" />
+        <button type="button" onClick={() => { setCloudGpuUrl(gpuUrl); toast(gpuUrl.trim() ? 'Cloud GPU URL saved' : 'Cloud GPU URL cleared'); }}>Save</button>
+      </div>
+      <small>Optional server-side <code>GPU_SPLITTER_URL</code> override. Leave blank to use Faster Browser AI right on your device.</small>
+    </div>
+  </div>;
 }
 
 function ChordDirectoriesSetting({ p }) {

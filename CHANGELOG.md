@@ -5,6 +5,13 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [2.1.0] - 2027-01-02
+### Added & Fixed
+- **Global Tech Booth Homepage & Sync**: Added global Tech Booth homepage (`/booth`) with route modes (`global-free`, `countdown-default`, `bible-default`, `announce-default`, `pdf-default`), updated Firestore `live/{id}` rules, fixed missing icons/CSS classes, and gated local SSE relay requests behind active companion discovery.
+- **Sunday Auto-Naming & Library Sync**: Wired `shouldRenameSundaySetlist()` (parsing title dates + preserving special events and `customTitle: true`) and diff-gated `syncAllSetlistsWithLibrary()` / `propagateSongToSetlists()` across song edits, Fix CAPS, and duplicate merges.
+- **Setlists, Live Takeover & QoL**: Added `<SetCover>` thumbnails, moved `Add songs` / `New song` to the sidebar action bar, removed `Who's playing`, added same-user multi-device Live takeover, added Voice Memo visibility toggle in Preferences, and added Mac/Windows Church Companion launchers + Cloud GPU URL setting.
+- **Backend Roles, Safety & Hygiene**: Enabled `super_admin` and `leader` role-based track uploads via Firestore REST API, cached KV storage usage totals in memory, surfaced Firestore errors instead of returning `[]`, prevented `404` PIN bypass in `sendRemoteCmd`, renamed Worker to `lbw`, synced version `2.1.0`, and cleaned stray assets.
+
 ## [2.0.0] - 2027-01-02
 ### Added & Overhauled
 - **UVR-Speed Stem Splitter**: Added fast 2-stem MDX-Net AI (`uvr2`), mobile-safe quantized 2-stem AI (`uvr_lite`) with automatic Phone Lite fallback, Speed vs Quality chunk overlap selector, optional/deferred AI lyric sync, and optional Cloud GPU proxy (`/api/split-cloud`).

@@ -1,7 +1,8 @@
-// Dedicated Dark Broadcast Tech Booth Console (/booth/:setlistId)
-// Controls zero-UI HDMI Projector (/show), transparent OBS lower-third (/obs),
-// Phone QR Remote (/remote), offline XML Bible Reader, PDF Slide Decks, Countdowns,
-// Announcements, PowerPoint Handoff cues, Silent Stage Whispers, and Bilingual stacked lyrics.
+// Dedicated Tech Booth Broadcast Console (/booth/:setlistId)
+// Controls zero-UI HDMI Projector (/show), transparent/chroma OBS lower-third (/obs),
+// Phone QR Remote (/remote), offline XML Bible Reader (dual-version, ranges, pins, reading queue),
+// PDF Slide Decks, Run-of-Show Service Cue Sheet, Preview/Program Live Mode, Service Packs,
+// Operator Clock/Timer, and Silent Two-Way Stage Whispers.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as M from './music.js';
 import { arrange } from './flow.js';
@@ -12,14 +13,23 @@ import { Icon, Link, Loading, Modal, go, toast, useDoc, useList, user } from './
 import { SlideCanvas } from './booth-display.jsx';
 import {
   BACKGROUNDS,
+  PINNED_VERSE_PRESETS,
+  SERVICE_MACROS,
   WHISPER_PRESETS,
-  buildScriptureSlides,
+  buildDualScriptureSlides,
+  buildServiceTemplate,
   chunkSectionLines,
   classifySection,
+  exportServicePack,
+  extractBibleRange,
+  findMacroTargetIndex,
   makeBroadcastState,
   parseBibleRef,
+  stageSlideToLive,
+  validateServicePack,
 } from './booth-utils.js';
 import {
+  getRelayStatus,
   getScreenInfo,
   isProjectorOpen,
   launchProjectorWindow,
@@ -39,8 +49,11 @@ import {
   importBibleXml,
   importPdfDeck,
   listBibles,
+  listBoothSets,
   listPdfDecks,
+  loadBoothPrefs,
   loadRunOfShow,
+  saveBoothPrefs,
   saveRunOfShow,
   searchBibleVerses,
 } from './booth-store.js';
@@ -81,30 +94,40 @@ function buildSongSectionData(item, maxLines = 4, bilingual = false) {
   return { sections, slides };
 }
 
+function formatClock(ms) {
+  const d = new Date(ms);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatElapsed(sec) {
+  const abs = Math.abs(Math.floor(sec));
+  const h = Math.floor(abs / 3600);
+  const m = Math.floor((abs % 3600) / 60);
+  const s = abs % 60;
+  const base = h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return sec < 0 ? `-${base}` : base;
+}
+
 export function BoothPage({ id }) {
   const u = user.use();
-  const setlists = useList('setlists', u ? { limit: 20 } : null);
+  const setlists = useList('setlists', u ? { limit: 300 } : null);
   const { set } = useSet(id);
-  const allSongs = useList('songs', u ? { limit: 400 } : { where: [['public', '==', true]], limit: 300 });
+  const allSongs = useList('songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
   const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
-
-  // Run-of-show queue (songs + verses + announcements + countdown + pdf + ppt_handoff)
-  const [ros, setRos] = useState([]);
-  const [rosLoaded, setRosLoaded] = useState(false);
-  const [selId, setSelId] = useState('');
-  const [slideIdx, setSlideIdx] = useState(0);
 
   if (!id) {
     return (
       <div class="lbw-booth-home">
         <header class="lbw-home-header">
           <div>
-            <Link to="/" class="btn ghost"><Icon n="arrow-left" /> Exit to App</Link>
+            <Link to="/" class="btn ghost"><Icon n="back" /> Exit to App</Link>
             <h1>Tech Booth Broadcast Console</h1>
-            <p>Control live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and companion audio streams.</p>
+            <p>Control live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and offline scripture slides.</p>
           </div>
           <div class="lbw-home-actions">
-            <Link to="/booth/global-free" class="btn primary big"><Icon n="monitor" /> Open Free Blank Slate</Link>
+            <Link to="/booth/global-free" class="btn primary big"><Icon n="tv" /> Open Free Blank Slate</Link>
           </div>
         </header>
 
@@ -148,7 +171,7 @@ export function BoothPage({ id }) {
                 <small>Midweek & youth schedules</small>
               </button>
               <button type="button" class="lbw-tile" onClick={() => go('/booth/pdf-default')}>
-                <Icon n="file-text" />
+                <Icon n="file" />
                 <strong>PDF Slide Deck</strong>
                 <small>Import presentation slides</small>
               </button>
@@ -159,52 +182,88 @@ export function BoothPage({ id }) {
     );
   }
 
-  // Output settings
+  return <BoothConsole id={id} set={set} allSongs={allSongs} cloudLive={cloudLive} />;
+}
+
+function BoothConsole({ id, set, allSongs, cloudLive }) {
+  // Run-of-show queue (songs + verses + announcements + countdown + pdf + ppt_handoff)
+  const [ros, setRos] = useState([]);
+  const [rosLoaded, setRosLoaded] = useState(false);
+  const [selId, setSelId] = useState('');
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [dragIdx, setDragIdx] = useState(-1);
+  const [dragOverIdx, setDragOverIdx] = useState(-1);
+
+  // Output & Preview/Program settings
   const [mode, setMode] = useState('normal'); // normal | clear_text | black | logo
+  const [previewMode, setPreviewMode] = useState(() => localStorage.getItem('livingbread:booth:pvmode') !== '0');
   const [linesPerSlide, setLinesPerSlide] = useState(() => Number(localStorage.getItem('livingbread:booth:lines') || 3));
   const [bilingual, setBilingual] = useState(() => localStorage.getItem('livingbread:booth:bilingual') === '1');
   const [obsMode, setObsMode] = useState(() => localStorage.getItem('livingbread:booth:obs') || 'lower');
+  const [obsBg, setObsBg] = useState(() => localStorage.getItem('livingbread:booth:obsbg') === 'green' ? 'green' : 'transparent');
+  const [obsLayer, setObsLayer] = useState('follow'); // follow | hidden | upnext | sermon
+  const [obsUpNext, setObsUpNext] = useState('');
+  const [sermon, setSermon] = useState({ speaker: '', title: '', text: '' });
+  const [pptHandoffActive, setPptHandoffActive] = useState(false);
   const [bg, setBg] = useState(() => localStorage.getItem('livingbread:booth:bg') || 'midnight');
   const [bgImage, setBgImage] = useState('');
   const [autoLaunch, setAutoLaunch] = useState(() => localStorage.getItem('livingbread:booth:autolaunch') === '1');
 
+  // Operator-only clock & service timer (strictly excluded from /show and /obs)
+  const [wallNow, setWallNow] = useState(() => Date.now());
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [timerElapsed, setTimerElapsed] = useState(0);
+  const [timerTargetMin, setTimerTargetMin] = useState(() => Number(localStorage.getItem('livingbread:booth:targetmin') || 90));
+
   // Left workspace tabs & modals
-  const [leftTab, setLeftTab] = useState('queue'); // queue | songs | scripture | pdf | bg
+  const [leftTab, setLeftTab] = useState(() => (id === 'bible-default' ? 'scripture' : id === 'pdf-default' ? 'pdf' : 'queue'));
   const [songQ, setSongQ] = useState('');
   const [quickRef, setQuickRef] = useState('');
   const [quickErr, setQuickErr] = useState('');
   const quickRefInput = useRef();
+  const songSearchInput = useRef();
 
-  const [addModal, setAddModal] = useState(null); // null | 'announce' | 'countdown' | 'ppt'
+  const [addModal, setAddModal] = useState(() => (id === 'countdown-default' ? 'countdown' : id === 'announce-default' ? 'announce' : null));
   const [whisperText, setWhisperText] = useState('');
   const [sentWhisper, setSentWhisper] = useState('');
   const [memberWhisper, setMemberWhisper] = useState(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [remotePin] = useState(() => getOrCreatePin(id));
 
-  // Display / PWA desktop install state
+  // Display / PWA desktop install / health state
   const [installReady, setInstallReady] = useState(false);
   const [screenInfo, setScreenInfo] = useState({ supported: false, isExtended: false, permission: 'prompt', screens: [], external: null });
   const [projOpen, setProjOpen] = useState(() => isProjectorOpen());
+  const [relayStatus, setRelayStatus] = useState(() => getRelayStatus());
 
-  // Soft stage hint & incoming whisper (decoupled from booth slides!)
+  // Soft stage hint & incoming whisper
   const [stageCue, setStageCue] = useState(null);
   const [stageSongHint, setStageSongHint] = useState(null);
   const lastRemoteCmd = useRef(0);
   const lastMemberWhisper = useRef(0);
 
-  // Local XML Bible state
+  // Local XML Bible state (primary + optional secondary version + prefs)
   const [bibles, setBibles] = useState([]);
   const [bibleId, setBibleId] = useState('');
+  const [secondaryBibleId, setSecondaryBibleId] = useState('');
+  const [bibleLang, setBibleLang] = useState('tl'); // tl | en | bilingual
   const [bibleBusy, setBibleBusy] = useState('');
   const [bibleProg, setBibleProg] = useState(0);
-  const [bookNum, setBookNum] = useState(43); // Juan / John
+  const [bookNum, setBookNum] = useState(43);
   const [chapNum, setChapNum] = useState(3);
   const [chapterData, setChapterData] = useState(null);
+  const [secondaryChapterData, setSecondaryChapterData] = useState(null);
   const [verseStart, setVerseStart] = useState(16);
   const [verseEnd, setVerseEnd] = useState(16);
   const [bibleSearchQ, setBibleSearchQ] = useState('');
   const [bibleHits, setBibleHits] = useState([]);
+
+  // Offline booth prefs (recent/pinned verses, reading queue, custom bg, last setup)
+  const [recentVerses, setRecentVerses] = useState([]);
+  const [pinnedVerses, setPinnedVerses] = useState([]);
+  const [readingQueue, setReadingQueue] = useState([]);
+  const [readingInput, setReadingInput] = useState('');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
 
   // Local PDF deck state
   const [pdfDecks, setPdfDecks] = useState([]);
@@ -212,11 +271,23 @@ export function BoothPage({ id }) {
   const [pdfProg, setPdfProg] = useState(0);
   const [pdfThumbs, setPdfThumbs] = useState({});
 
-  const seqRef = useRef(0);
-  const prevStateRef = useRef(null);
+  // Committed Program (Live) broadcast state
+  const [programState, setProgramState] = useState(() => makeBroadcastState({ kind: 'blank', mode: 'logo', bg }));
+  const programRef = useRef(programState);
+  programRef.current = programState;
   const autoLaunchedRef = useRef(false);
+  const beforePptRef = useRef(null);
 
-  // Load initial libraries & run-of-show
+  // Operator-only clock & timer ticks
+  useEffect(() => {
+    const t = setInterval(() => {
+      setWallNow(Date.now());
+      if (timerRunning) setTimerElapsed(e => e + 1);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [timerRunning]);
+
+  // Load initial libraries, prefs & screen info
   useEffect(() => {
     let alive = true;
     let screenDet = null;
@@ -225,8 +296,17 @@ export function BoothPage({ id }) {
       if (!alive) return;
       setBibles(l);
       if (l.length && !bibleId) setBibleId(l[0].id);
+      if (l.length > 1 && !secondaryBibleId) setSecondaryBibleId(l[1].id);
     });
     listPdfDecks().then(l => { if (alive) setPdfDecks(l); });
+    loadBoothPrefs().then(p => {
+      if (!alive) return;
+      setRecentVerses(p.recentVerses);
+      setPinnedVerses(p.pinnedVerses);
+      setReadingQueue(p.readingQueue);
+      if (p.customBgDataUrl) setBgImage(p.customBgDataUrl);
+      setPrefsLoaded(true);
+    });
     const offInstall = subscribeInstallReady(setInstallReady);
     getScreenInfo().then(info => {
       if (!alive) return;
@@ -236,7 +316,10 @@ export function BoothPage({ id }) {
         screenDet.addEventListener('screenschange', onScreenChange);
       }
     });
-    const pt = setInterval(() => setProjOpen(isProjectorOpen()), 1500);
+    const pt = setInterval(() => {
+      setProjOpen(isProjectorOpen());
+      setRelayStatus(getRelayStatus());
+    }, 1500);
     return () => {
       alive = false;
       offInstall();
@@ -245,7 +328,7 @@ export function BoothPage({ id }) {
     };
   }, []);
 
-  // Load saved Run-of-Show and merge any newly added setlist songs cleanly
+  // Load saved Run-of-Show and merge newly added setlist songs
   useEffect(() => {
     if (set === undefined || rosLoaded) return;
     const targetId = set?.id || id;
@@ -253,6 +336,7 @@ export function BoothPage({ id }) {
       const setItems = (set?.items || []).map(it => ({
         id: it.id,
         kind: 'song',
+        phase: 'worship',
         title: it.title,
         artist: it.artist || '',
         key: it.key || '',
@@ -281,14 +365,37 @@ export function BoothPage({ id }) {
     saveRunOfShow(id, { items: ros });
   }, [ros, rosLoaded, id]);
 
-  // Persist output preferences
+  // Persist prefs (lastSetup + Bible pins/recent/queue)
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    const t = setTimeout(() => {
+      saveBoothPrefs({
+        recentVerses: recentVerses.slice(0, 12),
+        pinnedVerses: pinnedVerses.slice(0, 24),
+        readingQueue: readingQueue.slice(0, 30),
+        lastSetup: {
+          bg,
+          obsMode,
+          obsBg,
+          sermon,
+          announcements: ros.filter(r => r.kind === 'announcement').slice(0, 10),
+        },
+      });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [prefsLoaded, recentVerses, pinnedVerses, readingQueue, bg, obsMode, obsBg, sermon, ros]);
+
+  // Persist local UI toggles
+  useEffect(() => { localStorage.setItem('livingbread:booth:pvmode', previewMode ? '1' : '0'); }, [previewMode]);
   useEffect(() => { localStorage.setItem('livingbread:booth:lines', String(linesPerSlide)); }, [linesPerSlide]);
   useEffect(() => { localStorage.setItem('livingbread:booth:bilingual', bilingual ? '1' : '0'); }, [bilingual]);
   useEffect(() => { localStorage.setItem('livingbread:booth:obs', obsMode); }, [obsMode]);
+  useEffect(() => { localStorage.setItem('livingbread:booth:obsbg', obsBg); }, [obsBg]);
   useEffect(() => { localStorage.setItem('livingbread:booth:bg', bg); }, [bg]);
   useEffect(() => { localStorage.setItem('livingbread:booth:autolaunch', autoLaunch ? '1' : '0'); }, [autoLaunch]);
+  useEffect(() => { localStorage.setItem('livingbread:booth:targetmin', String(timerTargetMin)); }, [timerTargetMin]);
 
-  // Auto-launch projector on Display 2 if enabled + permission granted + second screen connected
+  // Auto-launch projector on Display 2
   useEffect(() => {
     if (autoLaunch && !autoLaunchedRef.current && screenInfo.permission === 'granted' && screenInfo.external) {
       autoLaunchedRef.current = true;
@@ -300,18 +407,26 @@ export function BoothPage({ id }) {
     }
   }, [autoLaunch, screenInfo, id]);
 
-  // Load selected Bible chapter
+  // Load selected Bible chapters (primary + secondary)
   const activeBible = useMemo(() => bibles.find(b => b.id === bibleId) || bibles[0] || null, [bibles, bibleId]);
+  const secondaryBible = useMemo(() => bibles.find(b => b.id === secondaryBibleId && b.id !== activeBible?.id) || null, [bibles, secondaryBibleId, activeBible?.id]);
+
   useEffect(() => {
     if (!activeBible?.id) { setChapterData(null); return; }
     getBibleChapter(activeBible.id, bookNum, chapNum).then(ch => {
       setChapterData(ch);
       if (ch?.verses?.length) {
-        setVerseStart(vs => Math.min(vs || 1, ch.verses.length));
-        setVerseEnd(ve => Math.min(Math.max(ve || 1, 1), ch.verses.length));
+        const lastN = ch.verses[ch.verses.length - 1].n;
+        setVerseStart(vs => Math.min(vs || 1, lastN));
+        setVerseEnd(ve => Math.min(Math.max(ve || 1, 1), lastN));
       }
     });
   }, [activeBible?.id, bookNum, chapNum]);
+
+  useEffect(() => {
+    if (!secondaryBible?.id) { setSecondaryChapterData(null); return; }
+    getBibleChapter(secondaryBible.id, bookNum, chapNum).then(setSecondaryChapterData);
+  }, [secondaryBible?.id, bookNum, chapNum]);
 
   // Active item & derived slides
   const activeItem = useMemo(() => ros.find(x => x.id === selId) || ros[0] || null, [ros, selId]);
@@ -337,7 +452,7 @@ export function BoothPage({ id }) {
         : [{ kind: 'song', heading: activeItem.title, lines: [], secondary: [], part: 1, total: 1 }];
     }
     if (activeItem.kind === 'scripture') {
-      return activeItem.slides || buildScriptureSlides(activeItem.title, activeItem.verses || [], 128).map(s => ({ ...s, kind: 'scripture' }));
+      return activeItem.slides || buildDualScriptureSlides(activeItem.title, activeItem.verses || [], activeItem.secondaryVerses || [], activeItem.langMode || 'tl', 150);
     }
     if (activeItem.kind === 'pdf') {
       return (activeItem.pages || []).map((p, i) => ({
@@ -363,8 +478,8 @@ export function BoothPage({ id }) {
     if (activeItem.kind === 'ppt_handoff') {
       return [{
         kind: 'ppt_handoff',
-        heading: activeItem.title || 'PowerPoint Handoff',
-        lines: ['Switch to PowerPoint (Alt+Tab)'],
+        heading: activeItem.title || 'PowerPoint / Canva Handoff',
+        lines: ['Switch to PowerPoint / Canva (Alt+Tab)'],
         part: 1,
         total: 1,
       }];
@@ -390,67 +505,71 @@ export function BoothPage({ id }) {
 
   const safeSlideIdx = Math.min(slideIdx, Math.max(0, activeSlides.length - 1));
   const curSlide = activeSlides[safeSlideIdx] || null;
-  const nextSlide = activeSlides[safeSlideIdx + 1] || null;
-  const nextItem = useMemo(() => {
-    const idx = ros.findIndex(x => x.id === activeItem?.id);
-    return idx >= 0 && idx < ros.length - 1 ? ros[idx + 1] : null;
-  }, [ros, activeItem?.id]);
 
-  // Build normalized broadcast ON AIR state & next preview state
-  const onAirState = useMemo(() => {
-    seqRef.current += 1;
-    const base = makeBroadcastState({
-      kind: curSlide?.kind || 'blank',
-      mode,
-      heading: curSlide?.heading || '',
-      lines: curSlide?.lines || [],
-      secondary: curSlide?.secondary || [],
-      footer: curSlide?.footer || '',
-      part: curSlide?.part || 0,
-      total: curSlide?.total || 0,
-      pdfKey: curSlide?.pdfKey || '',
-      countdownTo: curSlide?.countdownTo || 0,
-      countdownLabel: curSlide?.countdownLabel || 'Worship starts in',
+  // Derived Preview state (staged slide before hitting Go Live / Space)
+  const previewState = useMemo(() => makeBroadcastState({
+    kind: curSlide?.kind || 'blank',
+    mode: curSlide ? 'normal' : 'logo',
+    heading: curSlide?.heading || '',
+    lines: curSlide?.lines || [],
+    secondary: curSlide?.secondary || [],
+    footer: curSlide?.footer || '',
+    part: curSlide?.part || 0,
+    total: curSlide?.total || 0,
+    pdfKey: curSlide?.pdfKey || '',
+    countdownTo: curSlide?.countdownTo || 0,
+    countdownLabel: curSlide?.countdownLabel || 'Worship starts in',
+    bg,
+    bgImage,
+    obsMode,
+    obsLayer,
+    obsUpNext,
+    sermon,
+    itemId: activeItem?.id || '',
+    slideIdx: safeSlideIdx,
+  }), [curSlide, bg, bgImage, obsMode, obsLayer, obsUpNext, sermon, activeItem?.id, safeSlideIdx]);
+
+  // Helper to commit Program (Live) state — strictly strips whispers and operator data
+  const commitLive = (nextPreview, overrides = {}) => {
+    const promoted = stageSlideToLive(nextPreview, programRef.current, {
       bg,
       bgImage,
       obsMode,
-      itemId: activeItem?.id || '',
-      slideIdx: safeSlideIdx,
-    }, prevStateRef.current);
-    prevStateRef.current = base;
-    return base;
-  }, [curSlide, mode, bg, bgImage, obsMode, activeItem?.id, safeSlideIdx]);
-
-  const nextPreviewState = useMemo(() => {
-    if (nextSlide) {
-      return makeBroadcastState({
-        kind: nextSlide.kind,
-        mode: 'normal',
-        heading: nextSlide.heading || '',
-        lines: nextSlide.lines || [],
-        secondary: nextSlide.secondary || [],
-        footer: nextSlide.footer || '',
-        part: nextSlide.part || 0,
-        total: nextSlide.total || 0,
-        pdfKey: nextSlide.pdfKey || '',
-        countdownTo: nextSlide.countdownTo || 0,
-        countdownLabel: nextSlide.countdownLabel || 'Worship starts in',
-        bg,
-        bgImage,
-        obsMode,
-      });
+      obsLayer,
+      obsUpNext,
+      sermon,
+      ...overrides,
+    });
+    programRef.current = promoted;
+    setProgramState(promoted);
+    if (rosLoaded) {
+      publishBoothState(id, promoted, { remotePin, sections: songData.sections });
     }
-    if (nextItem) {
-      return makeBroadcastState({ kind: nextItem.kind === 'song' ? 'song' : nextItem.kind, mode: 'normal', heading: `Up next: ${nextItem.title}`, lines: [], bg, bgImage });
-    }
-    return makeBroadcastState({ kind: 'blank', mode: 'logo', bg });
-  }, [nextSlide, nextItem, bg, bgImage, obsMode]);
+  };
 
-  // Publish live state to /show, /obs, and /remote whenever it changes
+  // In Direct Live mode (previewMode OFF), any selection or output change publishes immediately
   useEffect(() => {
-    if (!rosLoaded) return;
-    publishBoothState(id, onAirState, { remotePin, sections: songData.sections });
-  }, [id, onAirState, rosLoaded, remotePin, songData.sections]);
+    if (!rosLoaded || previewMode || pptHandoffActive) return;
+    commitLive(previewState, { mode });
+  }, [previewState, mode, previewMode, rosLoaded, pptHandoffActive]);
+
+  // Push independent OBS layer / bg / mode changes immediately even in Preview/Program mode
+  useEffect(() => {
+    if (!rosLoaded || !previewMode) return;
+    const updated = makeBroadcastState({
+      ...programRef.current,
+      mode: pptHandoffActive ? 'logo' : mode,
+      bg,
+      bgImage,
+      obsMode,
+      obsLayer: pptHandoffActive ? 'hidden' : obsLayer,
+      obsUpNext,
+      sermon,
+    }, programRef.current);
+    programRef.current = updated;
+    setProgramState(updated);
+    publishBoothState(id, updated, { remotePin, sections: songData.sections });
+  }, [mode, bg, bgImage, obsMode, obsLayer, obsUpNext, sermon, pptHandoffActive, rosLoaded]);
 
   // Load PDF thumbnails when viewing a PDF item
   useEffect(() => {
@@ -464,39 +583,136 @@ export function BoothPage({ id }) {
     });
   }, [activeItem?.id]);
 
-  // Navigation helpers
-  const selectItem = itemId => {
-    setSelId(itemId);
-    setSlideIdx(0);
-    setMode('normal');
+  // Record a scripture reference in Recent list
+  const pushRecentVerse = ref => {
+    const clean = String(ref || '').trim();
+    if (!clean) return;
+    setRecentVerses(prev => [clean, ...prev.filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 12));
   };
 
-  const stepSlide = delta => {
+  const togglePinVerse = ref => {
+    const clean = String(ref || '').trim();
+    if (!clean) return;
+    setPinnedVerses(prev => {
+      const exists = prev.some(x => x.ref.toLowerCase() === clean.toLowerCase());
+      if (exists) return prev.filter(x => x.ref.toLowerCase() !== clean.toLowerCase());
+      return [{ id: 'pin-' + uid(), label: clean, ref: clean }, ...prev].slice(0, 24);
+    });
+  };
+
+  // Navigation & Go Live helpers
+  const selectItem = (itemId, goLiveNow = false) => {
+    setSelId(itemId);
+    setSlideIdx(0);
+    setPptHandoffActive(false);
+    if (!previewMode || goLiveNow) setMode('normal');
+  };
+
+  const handleGoLive = () => {
+    setPptHandoffActive(false);
     setMode('normal');
+    commitLive(previewState, { mode: 'normal' });
+    // Advance preview pointer smoothly if possible when live already matches preview
+  };
+
+  const isPreviewLive = programState.itemId === previewState.itemId
+    && programState.slideIdx === previewState.slideIdx
+    && programState.heading === previewState.heading
+    && (programState.lines || []).join('|') === (previewState.lines || []).join('|')
+    && mode === 'normal'
+    && !pptHandoffActive;
+
+  const stepSlide = (delta, autoPromote = false) => {
     if (!activeItem) return;
+    setPptHandoffActive(false);
+    setMode('normal');
     const next = safeSlideIdx + delta;
-    if (next >= 0 && next < activeSlides.length) {
-      setSlideIdx(next);
+    let nextItemId = activeItem.id;
+    let nextIdx = next;
+    if (next < 0) {
+      const idx = ros.findIndex(x => x.id === activeItem.id);
+      if (idx > 0) { nextItemId = ros[idx - 1].id; nextIdx = 999; setSelId(nextItemId); setSlideIdx(nextIdx); }
       return;
     }
-    const idx = ros.findIndex(x => x.id === activeItem.id);
-    if (delta > 0 && idx >= 0 && idx < ros.length - 1) {
-      selectItem(ros[idx + 1].id);
-    } else if (delta < 0 && idx > 0) {
-      const prev = ros[idx - 1];
-      setSelId(prev.id);
-      setSlideIdx(999);
+    if (next >= activeSlides.length) {
+      const idx = ros.findIndex(x => x.id === activeItem.id);
+      if (delta > 0 && idx >= 0 && idx < ros.length - 1) {
+        selectItem(ros[idx + 1].id, autoPromote);
+      }
+      return;
+    }
+    setSlideIdx(nextIdx);
+    if (autoPromote && !previewMode) return;
+    if (autoPromote && previewMode) {
+      const s = activeSlides[nextIdx];
+      if (s) {
+        commitLive(makeBroadcastState({
+          kind: s.kind || 'blank',
+          mode: 'normal',
+          heading: s.heading || '',
+          lines: s.lines || [],
+          secondary: s.secondary || [],
+          footer: s.footer || '',
+          part: s.part || 0,
+          total: s.total || 0,
+          pdfKey: s.pdfKey || '',
+          countdownTo: s.countdownTo || 0,
+          countdownLabel: s.countdownLabel || 'Worship starts in',
+          itemId: activeItem.id,
+          slideIdx: nextIdx,
+        }), { mode: 'normal' });
+      }
+    }
+  };
+
+  const spaceAdvance = () => {
+    if (previewMode && !isPreviewLive) {
+      handleGoLive();
+    } else {
+      stepSlide(1, true);
     }
   };
 
   const jumpSection = secIdx => {
     const sec = songData.sections.find(s => s.idx === secIdx);
     if (!sec) return;
+    setPptHandoffActive(false);
     setMode('normal');
     setSlideIdx(sec.firstSlideIdx);
   };
 
-  // Listen to incoming stage cues, member whispers & remote commands (local BroadcastChannel + SSE relay)
+  // One-click PPT / Canva Handoff toggle
+  const togglePptHandoff = () => {
+    if (pptHandoffActive) {
+      setPptHandoffActive(false);
+      setObsLayer(beforePptRef.current?.obsLayer || 'follow');
+      setMode(beforePptRef.current?.mode || 'normal');
+      toast('Returned from PPT / Canva handoff');
+      return;
+    }
+    beforePptRef.current = { obsLayer, mode };
+    setPptHandoffActive(true);
+    setMode('logo');
+    setObsLayer('hidden');
+    commitLive(makeBroadcastState({ kind: 'ppt_handoff', mode: 'logo', obsLayer: 'hidden', heading: 'PowerPoint / Canva' }), { mode: 'logo', obsLayer: 'hidden' });
+    toast('PPT / Canva Handoff active — OBS hidden');
+  };
+
+  // Quick Macro jump
+  const jumpMacro = macroKey => {
+    const targetIdx = findMacroTargetIndex(ros, macroKey);
+    if (targetIdx < 0 || !ros[targetIdx]) {
+      toast('No matching cue in queue yet — try Load Template', true);
+      return;
+    }
+    selectItem(ros[targetIdx].id);
+    if (ros[targetIdx].kind === 'ppt_handoff' && !pptHandoffActive) {
+      togglePptHandoff();
+    }
+    toast(`Jumped to ${ros[targetIdx].title}`);
+  };
+
+  // Listen to incoming stage cues, member whispers & remote commands
   const cmdRef = useRef();
   cmdRef.current = msg => {
     if (!msg) return;
@@ -505,16 +721,14 @@ export function BoothPage({ id }) {
       if (ts <= lastMemberWhisper.current) return;
       lastMemberWhisper.current = ts;
       const txt = String(msg.whisper ?? msg.value ?? '').trim();
-      if (txt) {
-        setMemberWhisper({ text: txt, from: msg.whisperFrom || msg.from || 'Member', at: ts });
-      }
+      if (txt) setMemberWhisper({ text: txt, from: msg.whisperFrom || msg.from || 'Member', at: ts });
       return;
     }
     if (msg.stamp === lastRemoteCmd.current) return;
     if (msg.type === 'cmd') {
       lastRemoteCmd.current = msg.stamp || Date.now();
-      if (msg.cmd === 'next') stepSlide(1);
-      else if (msg.cmd === 'prev') stepSlide(-1);
+      if (msg.cmd === 'next') spaceAdvance();
+      else if (msg.cmd === 'prev') stepSlide(-1, true);
       else if (msg.cmd === 'clear') setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'));
       else if (msg.cmd === 'black') setMode(m => (m === 'black' ? 'normal' : 'black'));
       else if (msg.cmd === 'logo') setMode(m => (m === 'logo' ? 'normal' : 'logo'));
@@ -528,7 +742,7 @@ export function BoothPage({ id }) {
     return () => { offChan(); offRelay(); };
   }, [id]);
 
-  // Listen to Firestore soft stage cues, member whispers & song queue suggestions (NEVER yanks slides automatically!)
+  // Listen to Firestore soft stage cues & whispers (never yanks slides automatically)
   useEffect(() => {
     if (!cloudLive) return;
     if (cloudLive.cue && cloudLive.cueStamp && Date.now() - cloudLive.cueStamp < 12000) {
@@ -549,14 +763,16 @@ export function BoothPage({ id }) {
     }
   }, [cloudLive?.cueStamp, cloudLive?.memberWhisperStamp, cloudLive?.itemId, cloudLive?.remoteCmd?.stamp, ros.length]);
 
-  // Keyboard shortcuts (ignored while typing inside inputs!)
+  // Keyboard shortcuts
   const keyRef = useRef();
   keyRef.current = e => {
     if (e.ctrlKey || e.metaKey || e.altKey || addModal || qrOpen) return;
     if (e.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if (e.key === '/') { e.preventDefault(); quickRefInput.current?.focus(); return; }
-    if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); stepSlide(1); }
-    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); stepSlide(-1); }
+    if (e.key === 's' || e.key === 'S') { e.preventDefault(); setLeftTab('songs'); setTimeout(() => songSearchInput.current?.focus(), 20); return; }
+    if (e.key === ' ') { e.preventDefault(); spaceAdvance(); }
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); stepSlide(1, !previewMode); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); stepSlide(-1, !previewMode); }
     else if (e.key === 'c' || e.key === 'C') setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'));
     else if (e.key === 'b' || e.key === 'B') setMode(m => (m === 'black' ? 'normal' : 'black'));
     else if (e.key === 'l' || e.key === 'L') setMode(m => (m === 'logo' ? 'normal' : 'logo'));
@@ -567,95 +783,78 @@ export function BoothPage({ id }) {
   };
   useEffect(() => { const f = e => keyRef.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
 
-  // Quick-type XML Bible Bar ("Juan 3:16-18" + Enter)
-  const submitQuickBible = async e => {
-    e.preventDefault();
+  // Load & project a parsed Bible reference (ranges supported, empty merged tags auto-skipped)
+  const loadBibleRef = async (refStr, queueOnly = false) => {
     setQuickErr('');
     if (!activeBible) {
       setQuickErr('Import your Tagalog XML Bible first in the Bible tab.');
       setLeftTab('scripture');
-      return;
+      return false;
     }
-    const parsed = parseBibleRef(quickRef);
+    const parsed = parseBibleRef(refStr);
     if (!parsed) {
-      setQuickErr('Try format like "Juan 3:16", "Jn 3:16-18", or "Awit 23:1".');
-      return;
+      setQuickErr('Try format like "Juan 3:16-18" or "Mga Awit 23:1-6".');
+      return false;
     }
     const ch = await getBibleChapter(activeBible.id, parsed.bookNumber, parsed.chapter);
-    if (!ch?.verses?.length) {
-      setQuickErr(`Chapter not found: ${parsed.bookNameTl} ${parsed.chapter}`);
-      return;
-    }
-    const vs = parsed.verseStart
-      ? ch.verses.filter(v => v.n >= parsed.verseStart && v.n <= (parsed.verseEnd || parsed.verseStart))
-      : ch.verses.slice(0, 4);
+    const vs = extractBibleRange(ch, parsed.verseStart, parsed.verseEnd);
     if (!vs.length) {
       setQuickErr(`Verse not found in ${parsed.bookNameTl} ${parsed.chapter}`);
-      return;
+      return false;
+    }
+    let secVs = [];
+    if (secondaryBible && (bibleLang === 'en' || bibleLang === 'bilingual')) {
+      const secCh = await getBibleChapter(secondaryBible.id, parsed.bookNumber, parsed.chapter);
+      secVs = extractBibleRange(secCh, parsed.verseStart, parsed.verseEnd);
     }
     const range = vs.length === 1 ? `${vs[0].n}` : `${vs[0].n}–${vs[vs.length - 1].n}`;
     const refLabel = `${parsed.bookNameTl} ${parsed.chapter}:${range}`;
+    const slides = buildDualScriptureSlides(refLabel, vs, secVs, secVs.length ? bibleLang : 'tl', 150);
     const newItem = {
       id: 'scr-' + uid(),
       kind: 'scripture',
+      phase: 'sermon',
       title: refLabel,
       verses: vs,
-      slides: buildScriptureSlides(refLabel, vs, 128).map(s => ({ ...s, kind: 'scripture' })),
+      secondaryVerses: secVs,
+      langMode: secVs.length ? bibleLang : 'tl',
+      slides,
     };
     setRos(o => [...o, newItem]);
-    setSelId(newItem.id);
-    setSlideIdx(0);
-    setMode('normal');
-    setQuickRef('');
-    quickRefInput.current?.blur();
-    toast(`Live: ${refLabel}`);
+    pushRecentVerse(refLabel);
+    if (!queueOnly) {
+      selectItem(newItem.id);
+      if (previewMode) {
+        toast(`Staged: ${refLabel} (press Space to go live)`);
+      } else {
+        toast(`Live: ${refLabel}`);
+      }
+    } else {
+      toast(`Queued: ${refLabel}`);
+    }
+    return true;
   };
 
-  // Actions
-  const handleLaunchProjector = async () => {
-    let info = screenInfo;
-    if (info.supported && info.permission !== 'granted') {
-      try {
-        info = await requestDisplayDetails();
-        setScreenInfo(info);
-      } catch { /* user declined permission — open normal popup */ }
-    }
-    const res = launchProjectorWindow(id, info);
-    if (!res.ok) {
-      await navigator.clipboard?.writeText(`${location.origin}/show/${id}`).catch(() => {});
-      toast('Popup blocked — projector link copied. Allow popups or paste in a new window.', true);
-      return;
-    }
-    setProjOpen(true);
-    toast(res.placedOnExternal ? 'Projector opened fullscreen on Display 2' : info.isExtended ? 'Projector opened — drag to Display 2 and press F11' : 'Single display detected — open on extended HDMI for dual-screen');
-  };
-
-  const copyObsUrl = async (style = obsMode) => {
-    const url = `${location.origin}/obs/${id}?style=${style}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      toast(`Copied OBS ${style === 'full' ? 'Full-Frame' : 'Lower-Third'} URL`);
-    } catch {
-      toast(url);
+  const submitQuickBible = async e => {
+    e.preventDefault();
+    const ok = await loadBibleRef(quickRef, false);
+    if (ok) {
+      setQuickRef('');
+      quickRefInput.current?.blur();
     }
   };
 
-  const addSpontaneousSong = song => {
-    const exists = ros.find(r => r.kind === 'song' && r.songId === song.id);
-    if (exists) { selectItem(exists.id); return; }
-    const item = {
-      id: 'sng-' + uid(),
-      kind: 'song',
-      songId: song.id,
-      title: song.title,
-      artist: song.artist || '',
-      key: song.key || '',
-      chart: song.chart || '',
-      order: [],
-    };
-    setRos(o => [...o, item]);
-    selectItem(item.id);
-    toast(`Added "${song.title}"`);
+  // Drag-and-drop ROS reordering
+  const handleDropRos = toIdx => {
+    if (dragIdx < 0 || dragIdx === toIdx) { setDragIdx(-1); setDragOverIdx(-1); return; }
+    setRos(o => {
+      const next = [...o];
+      const [moved] = next.splice(dragIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+    setDragIdx(-1);
+    setDragOverIdx(-1);
   };
 
   const moveRos = (idx, dir) => {
@@ -676,6 +875,73 @@ export function BoothPage({ id }) {
     });
   };
 
+  const loadTemplate = () => {
+    const setItems = (set?.items || []).map(it => ({
+      id: it.id,
+      kind: 'song',
+      phase: 'worship',
+      title: it.title,
+      artist: it.artist || '',
+      key: it.key || '',
+      chart: it.chart || '',
+      order: it.order || [],
+      songId: it.songId || '',
+    }));
+    const tpl = buildServiceTemplate(setItems);
+    setRos(tpl);
+    setSelId(tpl[0]?.id || '');
+    setSlideIdx(0);
+    toast('Loaded full Sunday service template');
+  };
+
+  // Actions
+  const handleLaunchProjector = async () => {
+    let info = screenInfo;
+    if (info.supported && info.permission !== 'granted') {
+      try {
+        info = await requestDisplayDetails();
+        setScreenInfo(info);
+      } catch {}
+    }
+    const res = launchProjectorWindow(id, info);
+    if (!res.ok) {
+      await navigator.clipboard?.writeText(`${location.origin}/show/${id}`).catch(() => {});
+      toast('Popup blocked — projector link copied.', true);
+      return;
+    }
+    setProjOpen(true);
+    toast(res.placedOnExternal ? 'Projector opened fullscreen on Display 2' : info.isExtended ? 'Projector opened — drag to Display 2 and press F11' : 'Single display detected — open on extended HDMI for dual-screen');
+  };
+
+  const obsUrl = `${location.origin}/obs/${id}?style=${obsMode}&bg=${obsBg}`;
+  const copyObsUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(obsUrl);
+      toast(`Copied OBS ${obsMode === 'full' ? 'Full' : 'Lower-Third'} (${obsBg}) URL`);
+    } catch {
+      toast(obsUrl);
+    }
+  };
+
+  const addSpontaneousSong = song => {
+    const exists = ros.find(r => r.kind === 'song' && r.songId === song.id);
+    if (exists) { selectItem(exists.id); return; }
+    const item = {
+      id: 'sng-' + uid(),
+      kind: 'song',
+      phase: 'worship',
+      songId: song.id,
+      title: song.title,
+      artist: song.artist || '',
+      key: song.key || '',
+      chart: song.chart || '',
+      order: [],
+    };
+    setRos(o => [...o, item]);
+    selectItem(item.id);
+    toast(`Added "${song.title}"`);
+  };
+
   const handleImportXml = async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -686,7 +952,8 @@ export function BoothPage({ id }) {
       const meta = await importBibleXml(file, (msg, pct) => { setBibleBusy(msg); setBibleProg(pct); });
       const list = await listBibles();
       setBibles(list);
-      setBibleId(meta.id);
+      if (!bibleId) setBibleId(meta.id);
+      else setSecondaryBibleId(meta.id);
       toast(`Imported ${meta.name} (${meta.verseCount.toLocaleString()} verses)`);
     } catch (err) {
       toast(err?.message || 'Could not import XML Bible.', true);
@@ -701,18 +968,25 @@ export function BoothPage({ id }) {
     const book = (activeBible.books || []).find(b => b.number === bookNum);
     const a = Math.min(verseStart, verseEnd);
     const b = Math.max(verseStart, verseEnd);
-    const vs = chapterData.verses.filter(v => v.n >= a && v.n <= b);
-    if (!vs.length) return;
-    const label = `${book?.name || `Book ${bookNum}`} ${chapNum}:${a === b ? a : `${a}–${b}`}`;
+    const vs = extractBibleRange(chapterData, a, b);
+    if (!vs.length) { toast('No non-empty verses in that range', true); return; }
+    const secVs = secondaryChapterData && (bibleLang === 'en' || bibleLang === 'bilingual')
+      ? extractBibleRange(secondaryChapterData, a, b)
+      : [];
+    const label = `${book?.name || `Book ${bookNum}`} ${chapNum}:${vs.length === 1 ? vs[0].n : `${vs[0].n}–${vs[vs.length - 1].n}`}`;
     const item = {
       id: 'scr-' + uid(),
       kind: 'scripture',
+      phase: 'sermon',
       title: label,
       verses: vs,
-      slides: buildScriptureSlides(label, vs, 128).map(s => ({ ...s, kind: 'scripture' })),
+      secondaryVerses: secVs,
+      langMode: secVs.length ? bibleLang : 'tl',
+      slides: buildDualScriptureSlides(label, vs, secVs, secVs.length ? bibleLang : 'tl', 150),
     };
     setRos(o => [...o, item]);
-    if (!queueOnly) { selectItem(item.id); toast(`Live: ${label}`); }
+    pushRecentVerse(label);
+    if (!queueOnly) { selectItem(item.id); toast(previewMode ? `Staged: ${label}` : `Live: ${label}`); }
     else toast(`Queued: ${label}`);
   };
 
@@ -725,7 +999,7 @@ export function BoothPage({ id }) {
       setPdfProg(0.05);
       const deck = await importPdfDeck(file, (msg, pct) => { setPdfBusy(msg); setPdfProg(pct); });
       setPdfDecks(await listPdfDecks());
-      const item = { id: 'pdfi-' + uid(), kind: 'pdf', title: deck.title, deckId: deck.id, pages: deck.pages };
+      const item = { id: 'pdfi-' + uid(), kind: 'pdf', phase: 'sermon', title: deck.title, deckId: deck.id, pages: deck.pages };
       setRos(o => [...o, item]);
       selectItem(item.id);
       toast(`Loaded ${deck.pageCount} PDF slides`);
@@ -742,8 +1016,77 @@ export function BoothPage({ id }) {
     e.target.value = '';
     if (!f) return;
     const r = new FileReader();
-    r.onload = () => setBgImage(String(r.result || ''));
+    r.onload = () => {
+      const url = String(r.result || '');
+      setBgImage(url);
+      saveBoothPrefs({ customBgDataUrl: url });
+      toast('Custom background saved locally');
+    };
     r.readAsDataURL(f);
+  };
+
+  // Export / Import Service Pack (.json)
+  const handleExportPack = () => {
+    const pack = exportServicePack({
+      title: set?.title || 'Sunday Service',
+      date: set?.date || new Date().toISOString().slice(0, 10),
+      bg,
+      obsMode,
+      sermon,
+      bibleReadings: readingQueue,
+      announcements: ros.filter(r => r.kind === 'announcement'),
+      items: ros,
+    });
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(pack.title || 'service-pack').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    toast('Exported Service Pack (.json)');
+  };
+
+  const handleImportPack = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const raw = JSON.parse(await file.text());
+      const res = validateServicePack(raw);
+      if (!res.ok) { toast(res.error, true); return; }
+      const p = res.pack;
+      setBg(p.bg);
+      setObsMode(p.obsMode);
+      setSermon(p.sermon);
+      if (p.bibleReadings.length) setReadingQueue(p.bibleReadings);
+      if (p.items.length) { setRos(p.items); setSelId(p.items[0].id); setSlideIdx(0); }
+      toast(`Imported "${p.title}" (${p.items.length} cues)`);
+    } catch {
+      toast('Could not read Service Pack JSON.', true);
+    }
+  };
+
+  // One-tap Duplicate Last Week's Setup
+  const handleDuplicateLastWeek = async () => {
+    const [prevList, prefs] = await Promise.all([listBoothSets(id), loadBoothPrefs()]);
+    const src = prefs.lastSetup;
+    const prevSet = prevList[0];
+    if (!src && !prevSet) { toast('No previous booth setup saved yet.', true); return; }
+    if (src?.bg) setBg(src.bg);
+    if (src?.obsMode) setObsMode(src.obsMode);
+    if (src?.obsBg) setObsBg(src.obsBg);
+    if (src?.sermon) setSermon(src.sermon);
+    const annSource = src?.announcements?.length
+      ? src.announcements
+      : (prevSet?.items || []).filter(i => i.kind === 'announcement');
+    if (annSource.length) {
+      setRos(cur => {
+        const existingTitles = new Set(cur.map(c => c.title));
+        const extra = annSource.filter(a => !existingTitles.has(a.title)).map(a => ({ ...a, id: 'ann-' + uid() }));
+        return [...cur, ...extra];
+      });
+    }
+    toast('Copied last week’s background, OBS, sermon & announcements');
   };
 
   const filteredSongs = useMemo(() => {
@@ -760,12 +1103,16 @@ export function BoothPage({ id }) {
   };
 
   const remoteUrl = `${location.origin}/remote/${id}?pin=${remotePin}`;
+  const targetSec = Math.max(60, timerTargetMin * 60);
+  const remainSec = targetSec - timerElapsed;
+  const timerTone = remainSec < 0 ? 'over' : remainSec <= 300 ? 'warn' : '';
+  const allPinned = [...pinnedVerses, ...PINNED_VERSE_PRESETS.filter(p => !pinnedVerses.some(x => x.ref.toLowerCase() === p.ref.toLowerCase()))];
 
   if (set === undefined) return <div class="lbw-booth"><Loading /></div>;
 
   return (
     <div class="lbw-booth">
-      {/* Top Broadcast Bar */}
+      {/* Top Broadcast Bar + Operator-Only Service Clock & Health Pill */}
       <header class="lbw-booth-top">
         <div class="lbw-bt-left">
           <button type="button" class="lbw-btn-ghost" onClick={() => go('/setlists/' + id)}>
@@ -775,35 +1122,30 @@ export function BoothPage({ id }) {
           <b class="lbw-bt-title">{set?.title || 'Tech Booth'}</b>
         </div>
 
-        <div class="lbw-bt-mid">
-          <span class={'lbw-status-txt' + (screenInfo.isExtended ? ' ok' : ' warn')}>
-            {screenInfo.isExtended ? `${screenInfo.screens.length || 2} Displays · Extended` : '1 Display'}
+        {/* Operator-Only Service Clock & Timer (never sent to /show or /obs) */}
+        <div class="lbw-op-clock" title="Operator-only clock & timer (hidden from Projector & OBS)">
+          <span class="lbw-op-wall">{formatClock(wallNow)}</span>
+          <span class={'lbw-op-timer ' + timerTone}>
+            {formatElapsed(timerElapsed)} / {timerTargetMin}m
           </span>
-          <span class="lbw-bt-sep" aria-hidden="true">·</span>
-          <span class={'lbw-status-txt' + (projOpen ? ' ok' : '')}>
-            {projOpen ? 'Projector Live' : 'Projector Closed'}
-          </span>
-          {memberWhisper && (
-            <>
-              <span class="lbw-bt-sep" aria-hidden="true">·</span>
-              <button type="button" class="lbw-cue-inline" onClick={() => setMemberWhisper(null)} title="Dismiss incoming message from member">
-                From {memberWhisper.from}: {memberWhisper.text} ×
-              </button>
-            </>
-          )}
-          {stageCue && (
-            <>
-              <span class="lbw-bt-sep" aria-hidden="true">·</span>
-              <button type="button" class="lbw-cue-inline" onClick={() => setStageCue(null)} title="Dismiss stage cue">
-                Cue: {stageCue.text} ({stageCue.from}) ×
-              </button>
-            </>
-          )}
+          <button type="button" class="lbw-mini-btn" onClick={() => setTimerRunning(r => !r)} aria-label={timerRunning ? 'Pause service timer' : 'Start service timer'}>
+            <Icon n={timerRunning ? 'pause' : 'play'} />
+          </button>
+          <button type="button" class="lbw-mini-btn" onClick={() => { setTimerRunning(false); setTimerElapsed(0); }} title="Reset timer">↺</button>
+          <input
+            type="number"
+            min="5"
+            max="300"
+            class="lbw-op-target"
+            value={timerTargetMin}
+            onInput={e => setTimerTargetMin(Math.max(5, Math.min(300, Number(e.target.value) || 90)))}
+            aria-label="Target service minutes"
+          />
         </div>
 
         <div class="lbw-bt-right">
           <button type="button" class="lbw-btn-ghost" onClick={() => setQrOpen(true)}>QR Remote</button>
-          <button type="button" class="lbw-btn-ghost" onClick={() => copyObsUrl(obsMode)}>OBS Link</button>
+          <button type="button" class="lbw-btn-ghost" onClick={copyObsUrl}>OBS Link</button>
           {installReady && (
             <button type="button" class="lbw-btn-ghost" onClick={() => promptDesktopInstall()}>Install App</button>
           )}
@@ -813,7 +1155,56 @@ export function BoothPage({ id }) {
         </div>
       </header>
 
-      {/* Soft stage song suggestion banner (never forces slide change!) */}
+      {/* Offline Health Pill + Quick Service Macros */}
+      <div class="lbw-subbar">
+        <div class="lbw-health-pill" role="status">
+          <span class="ok">Local OK</span>
+          <span>·</span>
+          <span class={projOpen ? 'ok' : ''}>Projector: {projOpen ? 'Open' : 'Closed'}</span>
+          <span>·</span>
+          <span class={relayStatus === 'local' ? 'ok' : relayStatus === 'cloud' ? 'warn' : ''}>
+            OBS Relay: {relayStatus === 'local' ? 'Local' : relayStatus === 'cloud' ? 'Cloud' : 'Offline'}
+          </span>
+          <span>·</span>
+          <span class={activeBible ? 'ok' : 'warn'}>Bible: {activeBible ? 'Loaded' : 'None'}</span>
+          {memberWhisper && (
+            <>
+              <span>·</span>
+              <button type="button" class="lbw-cue-inline" onClick={() => setMemberWhisper(null)}>
+                From {memberWhisper.from}: {memberWhisper.text} ×
+              </button>
+            </>
+          )}
+          {stageCue && (
+            <>
+              <span>·</span>
+              <button type="button" class="lbw-cue-inline" onClick={() => setStageCue(null)}>
+                Cue: {stageCue.text} ({stageCue.from}) ×
+              </button>
+            </>
+          )}
+        </div>
+
+        <div class="lbw-macro-bar" role="group" aria-label="Service Phase Macros">
+          {SERVICE_MACROS.map(([k, lbl]) => (
+            <button key={k} type="button" class="lbw-mini-btn" onClick={() => jumpMacro(k)}>{lbl}</button>
+          ))}
+          <button type="button" class={'lbw-mini-btn' + (pptHandoffActive ? ' is-ppt-on' : '')} onClick={togglePptHandoff}>
+            {pptHandoffActive ? 'Exit PPT Mode' : 'PPT / Canva'}
+          </button>
+        </div>
+      </div>
+
+      {/* Prominent PPT / Canva Handoff Banner */}
+      {pptHandoffActive && (
+        <div class="lbw-ppt-banner" role="alert">
+          <b>SWITCH TO PPT / CANVA</b>
+          <span>Projector holds church logo · OBS lower-third hidden cleanly</span>
+          <button type="button" class="lbw-btn-amber" onClick={togglePptHandoff}>Return to Worship</button>
+        </div>
+      )}
+
+      {/* Soft stage song suggestion banner */}
       {stageSongHint && (
         <div class="lbw-stage-hint">
           <span><b>{stageSongHint.from}</b> opened <b>{stageSongHint.title}</b> on stage.</span>
@@ -831,14 +1222,17 @@ export function BoothPage({ id }) {
           <input
             ref={quickRefInput}
             type="text"
-            placeholder="Quick Bible (/): Juan 3:16-18 or Awit 23:1, then Enter"
+            placeholder="Quick Bible (/): Juan 3:16-18 or Mga Awit 23:1-6, then Enter"
             value={quickRef}
             onInput={e => { setQuickRef(e.target.value); setQuickErr(''); }}
           />
         </label>
-        <button type="submit" class="lbw-btn-ghost">Show Verse</button>
+        <button type="submit" class="lbw-btn-ghost">Stage Verse</button>
         <button type="button" class={'lbw-btn-toggle' + (bilingual ? ' on' : '')} onClick={() => setBilingual(b => !b)}>
           Bilingual
+        </button>
+        <button type="button" class={'lbw-btn-toggle' + (previewMode ? ' on' : '')} onClick={() => setPreviewMode(p => !p)} title="Toggle Preview/Program Live mode vs instant live clicks">
+          {previewMode ? 'Preview/Live' : 'Direct Live'}
         </button>
         <label class="lbw-auto-lbl" title="Auto-open projector fullscreen on Display 2 when opening Booth">
           <input type="checkbox" checked={autoLaunch} onChange={e => setAutoLaunch(e.target.checked)} />
@@ -852,21 +1246,8 @@ export function BoothPage({ id }) {
         {/* Left: Tabbed Run-of-Show & Instant Library */}
         <aside class="lbw-panel lbw-left-panel">
           <div class="lbw-left-tabs" role="tablist" aria-label="Booth Library">
-            {[
-              ['queue', 'Queue'],
-              ['songs', 'Songs'],
-              ['scripture', 'Bible'],
-              ['pdf', 'PDF'],
-              ['bg', 'BG'],
-            ].map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={leftTab === k ? 'true' : 'false'}
-                class={leftTab === k ? 'on' : ''}
-                onClick={() => setLeftTab(k)}
-              >
+            {[['queue', 'Queue'], ['songs', 'Songs'], ['scripture', 'Bible'], ['pdf', 'PDF'], ['bg', 'BG']].map(([k, lbl]) => (
+              <button key={k} type="button" role="tab" aria-selected={leftTab === k ? 'true' : 'false'} class={leftTab === k ? 'on' : ''} onClick={() => setLeftTab(k)}>
                 {lbl}
               </button>
             ))}
@@ -876,22 +1257,32 @@ export function BoothPage({ id }) {
             {leftTab === 'queue' && (
               <>
                 <div class="lbw-panel-head">
-                  <h3>Run of Show</h3>
+                  <h3>Cue Sheet</h3>
                   <div class="row tight">
-                    <button type="button" class="lbw-mini-btn" title="Add announcement" onClick={() => setAddModal('announce')}>+ Note</button>
-                    <button type="button" class="lbw-mini-btn" title="Add countdown" onClick={() => setAddModal('countdown')}>+ Timer</button>
-                    <button type="button" class="lbw-mini-btn" title="Add PowerPoint handoff cue" onClick={() => setAddModal('ppt')}>+ PPT</button>
+                    <button type="button" class="lbw-mini-btn" title="Load Sunday Service Template" onClick={loadTemplate}>Template</button>
+                    <button type="button" class="lbw-mini-btn" title="Add announcement" onClick={() => setAddModal('announce')}>+Note</button>
+                    <button type="button" class="lbw-mini-btn" title="Add countdown" onClick={() => setAddModal('countdown')}>+Timer</button>
+                    <button type="button" class="lbw-mini-btn" title="Add PPT handoff" onClick={() => setAddModal('ppt')}>+PPT</button>
                   </div>
                 </div>
                 <ol class="lbw-ros-list">
-                  {ros.length === 0 && <li class="lbw-empty-line">No items yet. Add from Songs, Bible, or PDF tabs.</li>}
+                  {ros.length === 0 && <li class="lbw-empty-line">No cues yet. Load Template or add from Songs, Bible, or PDF tabs.</li>}
                   {ros.map((item, idx) => (
-                    <li key={item.id} class={'lbw-ros-item' + (item.id === activeItem?.id ? ' active' : '')}>
+                    <li
+                      key={item.id}
+                      draggable
+                      onDragStart={() => setDragIdx(idx)}
+                      onDragOver={e => { e.preventDefault(); setDragOverIdx(idx); }}
+                      onDragLeave={() => { if (dragOverIdx === idx) setDragOverIdx(-1); }}
+                      onDrop={e => { e.preventDefault(); handleDropRos(idx); }}
+                      onDragEnd={() => { setDragIdx(-1); setDragOverIdx(-1); }}
+                      class={'lbw-ros-item' + (item.id === activeItem?.id ? ' active' : '') + (dragIdx === idx ? ' dragging' : '') + (dragOverIdx === idx ? ' drag-over' : '')}
+                    >
                       <button type="button" class="lbw-ros-btn" onClick={() => selectItem(item.id)}>
                         <span class="lbw-ros-num">{String(idx + 1).padStart(2, '0')}</span>
                         <span class="lbw-ros-meta">
                           <b>{item.title}</b>
-                          <small>{item.kind === 'ppt_handoff' ? 'PPT Handoff · hides OBS' : item.kind === 'pdf' ? `PDF · ${item.pages?.length || 0} slides` : item.kind === 'scripture' ? 'Scripture' : item.kind === 'countdown' ? 'Countdown' : item.kind === 'announcement' ? 'Announcement' : [item.key, item.artist].filter(Boolean).join(' · ') || 'Song'}</small>
+                          <small>{item.kind === 'ppt_handoff' ? 'PPT/Canva · hides OBS' : item.kind === 'pdf' ? `PDF · ${item.pages?.length || 0} slides` : item.kind === 'scripture' ? 'Scripture' : item.kind === 'countdown' ? 'Countdown' : item.kind === 'announcement' ? 'Announcement' : [item.key, item.artist].filter(Boolean).join(' · ') || 'Song'}</small>
                         </span>
                       </button>
                       <div class="lbw-ros-acts">
@@ -902,12 +1293,20 @@ export function BoothPage({ id }) {
                     </li>
                   ))}
                 </ol>
+                <div class="lbw-pack-row">
+                  <button type="button" class="lbw-mini-btn" onClick={handleDuplicateLastWeek}>Copy Last Week</button>
+                  <button type="button" class="lbw-mini-btn" onClick={handleExportPack}><Icon n="download" /> Export</button>
+                  <label class="lbw-mini-btn lbw-file-lbl">
+                    <input type="file" accept=".json,application/json" hidden onChange={handleImportPack} />
+                    Import
+                  </label>
+                </div>
               </>
             )}
 
             {leftTab === 'songs' && (
               <div class="lbw-tab-stack">
-                <input type="search" class="lbw-input" placeholder="Find song in church library…" value={songQ} onInput={e => setSongQ(e.target.value)} />
+                <input ref={songSearchInput} type="search" class="lbw-input" placeholder="Find song (key S)…" value={songQ} onInput={e => setSongQ(e.target.value)} />
                 <div class="lbw-chip-list">
                   {filteredSongs.map(s => (
                     <button key={s.id} type="button" class="lbw-song-chip" onClick={() => addSpontaneousSong(s)}>
@@ -928,18 +1327,66 @@ export function BoothPage({ id }) {
                   </label>
                   {bibles.length > 0 && (
                     <>
-                      <select class="lbw-input" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)}>
+                      <select class="lbw-input" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)} aria-label="Primary Bible">
                         {bibles.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                       </select>
-                      <button type="button" class="lbw-btn-ghost danger" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed from this device'); }}>Remove</button>
+                      <button type="button" class="lbw-btn-ghost danger" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed'); }}>×</button>
                     </>
                   )}
                 </div>
 
+                {bibles.length > 1 && (
+                  <div class="lbw-bible-dual">
+                    <select class="lbw-input" value={secondaryBibleId} onChange={e => setSecondaryBibleId(e.target.value)} aria-label="Secondary English Bible">
+                      <option value="">No 2nd version</option>
+                      {bibles.filter(b => b.id !== activeBible?.id).map(b => <option key={b.id} value={b.id}>2nd: {b.name}</option>)}
+                    </select>
+                    <div class="lbw-seg compact">
+                      {[['tl', 'TL'], ['en', 'EN'], ['bilingual', '2x']].map(([k, lbl]) => (
+                        <button key={k} type="button" class={bibleLang === k ? 'on' : ''} onClick={() => setBibleLang(k)}>{lbl}</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {bibleBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(bibleProg * 100)}%` }} /><span>{bibleBusy}</span></div>}
 
+                {/* Pinned Verses & Sunday Reading Queue */}
+                <div class="lbw-bible-chips">
+                  {allPinned.slice(0, 6).map(p => (
+                    <button key={p.id} type="button" class="lbw-mini-btn" onClick={() => loadBibleRef(p.ref, false)} title={p.ref}>
+                      ★ {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                {readingQueue.length > 0 && (
+                  <div class="lbw-pin-row">
+                    <small>Reading queue:</small>
+                    {readingQueue.map((r, i) => (
+                      <span key={`${r}-${i}`} class="lbw-mini-chip">
+                        <button type="button" onClick={() => loadBibleRef(r, false)}>{r}</button>
+                        <button type="button" aria-label="Remove reading" onClick={() => setReadingQueue(q => q.filter((_, idx) => idx !== i))}>×</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <form class="row tight" onSubmit={e => { e.preventDefault(); if (!readingInput.trim()) return; setReadingQueue(q => [...q, readingInput.trim()].slice(-30)); setReadingInput(''); }}>
+                  <input class="lbw-input" placeholder="Queue Sunday reading (e.g. Awit 23:1-6)" value={readingInput} onInput={e => setReadingInput(e.target.value)} />
+                  <button type="submit" class="lbw-mini-btn">+Queue</button>
+                </form>
+
+                {recentVerses.length > 0 && (
+                  <div class="lbw-bible-chips">
+                    {recentVerses.slice(0, 5).map(r => (
+                      <button key={r} type="button" class="lbw-mini-btn" onClick={() => loadBibleRef(r, false)}>{r}</button>
+                    ))}
+                  </div>
+                )}
+
                 {!activeBible ? (
-                  <p class="lbw-note">Import your Tagalog 2012 XML file (Magandang Balita Biblia). Stored locally in this browser for instant offline access.</p>
+                  <p class="lbw-note">Import your Tagalog 2012 XML file (Magandang Balita Biblia) and optional English XML. Stored locally in IndexedDB for offline use.</p>
                 ) : (
                   <div class="lbw-bible-grid">
                     <div class="lbw-bible-pick">
@@ -954,8 +1401,13 @@ export function BoothPage({ id }) {
                       <input class="lbw-input tiny" type="number" min="1" value={verseEnd} onInput={e => setVerseEnd(Math.max(1, Number(e.target.value) || 1))} aria-label="End verse" />
                     </div>
                     <div class="row tight">
-                      <button type="button" class="lbw-btn-primary" style="flex:1" onClick={() => projectSelectedVerses(false)}>Show Live</button>
+                      <button type="button" class="lbw-btn-primary" style="flex:1" onClick={() => projectSelectedVerses(false)}>{previewMode ? 'Stage' : 'Show Live'}</button>
                       <button type="button" class="lbw-btn-ghost" onClick={() => projectSelectedVerses(true)}>Queue</button>
+                      <button type="button" class="lbw-mini-btn" title="Pin selected verse" onClick={() => {
+                        const bk = (activeBible.books || []).find(b => b.number === bookNum)?.name || `Book ${bookNum}`;
+                        const a = Math.min(verseStart, verseEnd), b = Math.max(verseStart, verseEnd);
+                        togglePinVerse(`${bk} ${chapNum}:${a === b ? a : `${a}-${b}`}`);
+                      }}>★</button>
                     </div>
 
                     <form class="row tight" onSubmit={async e => { e.preventDefault(); const hits = await searchBibleVerses(activeBible, bibleSearchQ); setBibleHits(hits); }}>
@@ -967,10 +1419,7 @@ export function BoothPage({ id }) {
                       <ul class="lbw-verse-list">
                         {bibleHits.map(h => (
                           <li key={h.ref}>
-                            <button type="button" onClick={() => {
-                              const item = { id: 'scr-' + uid(), kind: 'scripture', title: h.ref, verses: [{ n: h.n, text: h.text }], slides: buildScriptureSlides(h.ref, [{ n: h.n, text: h.text }], 128).map(s => ({ ...s, kind: 'scripture' })) };
-                              setRos(o => [...o, item]); selectItem(item.id);
-                            }}>
+                            <button type="button" onClick={() => loadBibleRef(h.ref, false)}>
                               <b>{h.ref}</b> <span>{h.text}</span>
                             </button>
                           </li>
@@ -1013,7 +1462,7 @@ export function BoothPage({ id }) {
                   {pdfDecks.map(d => (
                     <div key={d.id} class="lbw-song-chip row spread">
                       <button type="button" class="plain" onClick={() => {
-                        const item = { id: 'pdfi-' + uid(), kind: 'pdf', title: d.title, deckId: d.id, pages: d.pages };
+                        const item = { id: 'pdfi-' + uid(), kind: 'pdf', phase: 'sermon', title: d.title, deckId: d.id, pages: d.pages };
                         setRos(o => [...o, item]); selectItem(item.id);
                       }}>
                         <b>{d.title}</b>
@@ -1034,41 +1483,53 @@ export function BoothPage({ id }) {
                     type="button"
                     class={'lbw-bg-tile' + (bg === b.id && !bgImage ? ' on' : '')}
                     style={{ background: b.css }}
-                    onClick={() => { setBg(b.id); setBgImage(''); }}
+                    onClick={() => { setBg(b.id); setBgImage(''); saveBoothPrefs({ customBgDataUrl: '' }); }}
                   >
                     <span>{b.label}</span>
                     {b.type === 'motion' && <small>Calm motion</small>}
+                    {b.motif === 'cross' && <small>Cross still</small>}
                   </button>
                 ))}
                 <label class="lbw-bg-tile lbw-bg-upload">
                   <input type="file" accept="image/*" hidden onChange={handleBgImage} />
-                  <span>Custom Image</span>
-                  <small>Local only</small>
+                  <span>{bgImage ? 'Replace Image' : 'Custom Image'}</span>
+                  <small>Saved locally</small>
                 </label>
               </div>
             )}
           </div>
         </aside>
 
-        {/* Center: Compact Live/Next Previews + Section Jump + Clipped Slides Grid */}
+        {/* Center: Preview + Program Monitors + Section Jump + Clipped Slide Strip */}
         <section class="lbw-panel lbw-center">
           <div class="lbw-previews">
-            <div class={'lbw-preview-box' + (mode === 'normal' ? ' live' : '')}>
+            <div class={'lbw-preview-box' + (!isPreviewLive && previewMode ? ' staged' : '')}>
               <div class="lbw-pv-label">
-                <span class={'lbw-pv-state' + (mode === 'normal' ? ' on-air' : '')}>
-                  {mode === 'normal' ? 'ON AIR' : mode === 'black' ? 'BLACKOUT' : mode === 'logo' ? 'LOGO HOLD' : 'CLEAR TEXT'}
-                </span>
+                <span class="lbw-pv-state is-next">{previewMode ? 'PREVIEW (STAGED)' : 'SELECTED'}</span>
                 <span class="lbw-pv-count">{activeSlides.length ? `${safeSlideIdx + 1} / ${activeSlides.length}` : '0 / 0'}</span>
               </div>
-              <SlideCanvas state={onAirState} compact />
+              <SlideCanvas state={previewState} compact />
             </div>
-            <button type="button" class="lbw-preview-box next" onClick={() => stepSlide(1)} title="Click to advance (Space / →)">
+            <div class={'lbw-preview-box live' + (programState.mode === 'normal' && !pptHandoffActive ? ' on-air' : '')}>
               <div class="lbw-pv-label">
-                <span class="lbw-pv-state is-next">NEXT</span>
-                <span class="lbw-pv-count">{nextSlide ? `${safeSlideIdx + 2} / ${activeSlides.length}` : nextItem ? 'Next Item' : 'End'}</span>
+                <span class={'lbw-pv-state' + (programState.mode === 'normal' && !pptHandoffActive ? ' on-air' : '')}>
+                  {pptHandoffActive ? 'PPT HANDOFF' : programState.mode === 'normal' ? 'PROGRAM · ON AIR' : programState.mode === 'black' ? 'BLACKOUT' : programState.mode === 'logo' ? 'LOGO HOLD' : 'CLEAR TEXT'}
+                </span>
+                <span class="lbw-pv-count">{obsLayer === 'hidden' ? 'OBS HIDDEN' : obsLayer === 'sermon' ? 'OBS SERMON' : obsLayer === 'upnext' ? 'OBS UP NEXT' : 'OBS FOLLOW'}</span>
               </div>
-              <SlideCanvas state={nextPreviewState} compact />
+              <SlideCanvas state={programState} compact />
+            </div>
+          </div>
+
+          {/* Persistent Panic / Go Live Bar */}
+          <div class="lbw-panic-bar">
+            <button type="button" onClick={() => stepSlide(-1, true)}>← Prev</button>
+            <button type="button" class={'lbw-go-live' + (!isPreviewLive && previewMode ? ' ready' : '')} onClick={spaceAdvance}>
+              {previewMode && !isPreviewLive ? 'GO LIVE (Space)' : 'Next Live (Space)'}
             </button>
+            <button type="button" class={mode === 'clear_text' ? 'active-amber' : ''} onClick={() => setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'))}>Clear (C)</button>
+            <button type="button" class={mode === 'black' ? 'active-crimson' : ''} onClick={() => setMode(m => (m === 'black' ? 'normal' : 'black'))}>Black (B)</button>
+            <button type="button" class={mode === 'logo' ? 'active-amber' : ''} onClick={() => setMode(m => (m === 'logo' ? 'normal' : 'logo'))}>Logo (L)</button>
           </div>
 
           {activeItem?.kind === 'song' && songData.sections.length > 0 && (
@@ -1093,7 +1554,7 @@ export function BoothPage({ id }) {
           <div class="lbw-slides-wrap">
             <div class="lbw-subhead">
               <span>{activeItem?.title || 'Slides'}</span>
-              <span class="lbw-kbd-hint">Space / → Next · ← Prev · C Clear · B Black · L Logo</span>
+              <span class="lbw-kbd-hint">Space Live/Next · ← Prev · C Clear · B Black · L Logo · S Song · / Bible</span>
             </div>
             <div class="lbw-slide-strip">
               {activeItem?.kind === 'pdf' ? (
@@ -1101,8 +1562,8 @@ export function BoothPage({ id }) {
                   <button
                     key={p.key}
                     type="button"
-                    class={'lbw-slide-card is-pdf' + (i === safeSlideIdx && mode === 'normal' ? ' active' : '')}
-                    onClick={() => { setMode('normal'); setSlideIdx(i); }}
+                    class={'lbw-slide-card is-pdf' + (i === safeSlideIdx ? ' active' : '')}
+                    onClick={() => { setPptHandoffActive(false); setMode('normal'); setSlideIdx(i); }}
                   >
                     {pdfThumbs[p.key] ? <img src={pdfThumbs[p.key]} alt={`Slide ${i + 1}`} /> : <span class="lbw-thumb-ph">Slide {i + 1}</span>}
                     <small>Slide {i + 1}</small>
@@ -1112,38 +1573,19 @@ export function BoothPage({ id }) {
                 <button
                   key={i}
                   type="button"
-                  class={'lbw-slide-card' + (i === safeSlideIdx && mode === 'normal' ? ' active' : '')}
-                  onClick={() => { setMode('normal'); setSlideIdx(i); }}
+                  class={'lbw-slide-card' + (i === safeSlideIdx ? ' active' : '')}
+                  onClick={() => { setPptHandoffActive(false); setMode('normal'); setSlideIdx(i); }}
                 >
                   <small>{s.secName || s.heading || `Slide ${i + 1}`}{s.total > 1 ? ` · ${i + 1}/${s.total}` : ''}</small>
-                  <p>{(s.lines || []).join('\n') || (s.kind === 'countdown' ? 'Countdown timer' : s.kind === 'ppt_handoff' ? 'Switch to PowerPoint' : s.heading)}</p>
+                  <p>{(s.lines || []).join('\n') || (s.kind === 'countdown' ? 'Countdown timer' : s.kind === 'ppt_handoff' ? 'Switch to PowerPoint / Canva' : s.heading)}</p>
                 </button>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Right: Output State + Format + Two-Way Team Whisper */}
+        {/* Right: Independent OBS Controls + Format + Silent Stage Whispers */}
         <aside class="lbw-panel lbw-controls">
-          <div class="lbw-ctrl-group">
-            <h3>Output State</h3>
-            <div class="lbw-ctrl-row">
-              <button type="button" class={'lbw-ctrl-btn' + (mode === 'clear_text' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'))}>
-                <span>Clear</span><kbd>C</kbd>
-              </button>
-              <button type="button" class={'lbw-ctrl-btn' + (mode === 'black' ? ' active-crimson' : '')} onClick={() => setMode(m => (m === 'black' ? 'normal' : 'black'))}>
-                <span>Black</span><kbd>B</kbd>
-              </button>
-              <button type="button" class={'lbw-ctrl-btn' + (mode === 'logo' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'logo' ? 'normal' : 'logo'))}>
-                <span>Logo</span><kbd>L</kbd>
-              </button>
-            </div>
-            <div class="lbw-step-row">
-              <button type="button" onClick={() => stepSlide(-1)}>← Prev</button>
-              <button type="button" class="primary" onClick={() => stepSlide(1)}>Next →</button>
-            </div>
-          </div>
-
           <div class="lbw-ctrl-group">
             <div class="lbw-panel-head">
               <h3>Lines / Slide</h3>
@@ -1153,13 +1595,39 @@ export function BoothPage({ id }) {
                 ))}
               </div>
             </div>
+          </div>
+
+          <div class="lbw-ctrl-group lbw-obs-box">
             <div class="lbw-panel-head">
-              <h3>OBS Mode</h3>
+              <h3>OBS / FB Live</h3>
               <div class="lbw-seg compact">
                 <button type="button" class={obsMode === 'lower' ? 'on' : ''} onClick={() => setObsMode('lower')}>Lower</button>
                 <button type="button" class={obsMode === 'full' ? 'on' : ''} onClick={() => setObsMode('full')}>Full</button>
               </div>
             </div>
+            <div class="lbw-seg">
+              {[['follow', 'Follow'], ['hidden', 'Hide'], ['upnext', 'Up Next'], ['sermon', 'Sermon']].map(([k, lbl]) => (
+                <button key={k} type="button" class={obsLayer === k ? 'on' : ''} onClick={() => { setPptHandoffActive(false); setObsLayer(k); }}>{lbl}</button>
+              ))}
+            </div>
+            {obsLayer === 'upnext' && (
+              <input class="lbw-input" placeholder="Coming up next text…" value={obsUpNext} onInput={e => setObsUpNext(e.target.value)} />
+            )}
+            {obsLayer === 'sermon' && (
+              <div class="lbw-sermon-fields">
+                <input class="lbw-input" placeholder="Speaker (e.g. Ptr. Juan Dela Cruz)" value={sermon.speaker} onInput={e => setSermon(s => ({ ...s, speaker: e.target.value }))} />
+                <input class="lbw-input" placeholder="Sermon Title" value={sermon.title} onInput={e => setSermon(s => ({ ...s, title: e.target.value }))} />
+                <input class="lbw-input" placeholder="Scripture Ref (e.g. Juan 3:16)" value={sermon.text} onInput={e => setSermon(s => ({ ...s, text: e.target.value }))} />
+              </div>
+            )}
+            <div class="lbw-panel-head">
+              <small class="quiet">OBS Canvas BG</small>
+              <div class="lbw-seg compact">
+                <button type="button" class={obsBg === 'transparent' ? 'on' : ''} onClick={() => setObsBg('transparent')}>Alpha</button>
+                <button type="button" class={obsBg === 'green' ? 'on' : ''} onClick={() => setObsBg('green')}>Chroma</button>
+              </div>
+            </div>
+            <button type="button" class="lbw-mini-btn" onClick={copyObsUrl}><Icon n="copy" /> Copy OBS URL ({obsBg})</button>
           </div>
 
           <div class="lbw-ctrl-group lbw-whisper-box">
@@ -1207,13 +1675,10 @@ export function BoothPage({ id }) {
         </aside>
       </div>
 
-      {/* Phone QR Remote Modal */}
       {qrOpen && (
         <Modal title="Phone Booth Remote" onClose={() => setQrOpen(false)}>
           <p class="quiet">Scan with your phone to control Next, Prev, Clear, Black, Logo, and sections away from the booth.</p>
-          <div class="qr-wrap">
-            <QR text={remoteUrl} />
-          </div>
+          <div class="qr-wrap"><QR text={remoteUrl} /></div>
           <p class="center quiet lbw-pin-line">Pairing PIN: <b>{remotePin}</b></p>
           <footer>
             <button type="button" class="main" onClick={async () => { await navigator.clipboard?.writeText(remoteUrl).catch(() => {}); toast('Remote link copied'); }}>Copy Remote Link</button>
@@ -1221,14 +1686,13 @@ export function BoothPage({ id }) {
         </Modal>
       )}
 
-      {/* Add Announcement / Countdown / PPT Handoff Modal */}
       {addModal && <AddRosModal kind={addModal} onClose={() => setAddModal(null)} onAdd={item => { setRos(o => [...o, item]); selectItem(item.id); setAddModal(null); }} />}
     </div>
   );
 }
 
 function AddRosModal({ kind, onClose, onAdd }) {
-  const [title, setTitle] = useState(kind === 'countdown' ? 'Worship starts in' : kind === 'ppt' ? 'Sermon PowerPoint' : 'Church Announcements');
+  const [title, setTitle] = useState(kind === 'countdown' ? 'Worship starts in' : kind === 'ppt' ? 'Sermon PowerPoint / Canva' : 'Church Announcements');
   const [body, setBody] = useState('');
   const [footer, setFooter] = useState('Jesus the Living Bread Church');
   const [mins, setMins] = useState(5);
@@ -1236,16 +1700,16 @@ function AddRosModal({ kind, onClose, onAdd }) {
   const submit = e => {
     e.preventDefault();
     if (kind === 'countdown') {
-      onAdd({ id: 'cd-' + uid(), kind: 'countdown', title: title.trim() || 'Worship starts in', subtitle: body.trim(), countdownTo: Date.now() + Math.max(1, mins) * 60e3 });
+      onAdd({ id: 'cd-' + uid(), kind: 'countdown', phase: 'pre', title: title.trim() || 'Worship starts in', subtitle: body.trim(), countdownTo: Date.now() + Math.max(1, mins) * 60e3 });
     } else if (kind === 'ppt') {
-      onAdd({ id: 'ppt-' + uid(), kind: 'ppt_handoff', title: title.trim() || 'Sermon PowerPoint' });
+      onAdd({ id: 'ppt-' + uid(), kind: 'ppt_handoff', phase: 'sermon', title: title.trim() || 'Sermon PowerPoint / Canva' });
     } else {
-      onAdd({ id: 'ann-' + uid(), kind: 'announcement', title: title.trim() || 'Announcement', body, footer });
+      onAdd({ id: 'ann-' + uid(), kind: 'announcement', phase: 'closing', title: title.trim() || 'Announcement', body, footer });
     }
   };
 
   return (
-    <Modal title={kind === 'countdown' ? 'Add Countdown Timer' : kind === 'ppt' ? 'Add PowerPoint Handoff' : 'Add Announcement Slide'} onClose={onClose}>
+    <Modal title={kind === 'countdown' ? 'Add Countdown Timer' : kind === 'ppt' ? 'Add PowerPoint / Canva Handoff' : 'Add Announcement Slide'} onClose={onClose}>
       <form onSubmit={submit}>
         <label class="field"><span>Title</span><input value={title} onInput={e => setTitle(e.target.value)} required /></label>
         {kind === 'countdown' && (
@@ -1261,11 +1725,11 @@ function AddRosModal({ kind, onClose, onAdd }) {
           </>
         )}
         {kind === 'ppt' && (
-          <p class="quiet">When selected live, the OBS lower-third clears automatically so nothing overlaps your pastor's PowerPoint slides.</p>
+          <p class="quiet">When active, Projector holds the church logo and OBS lower-third hides automatically so nothing overlaps PowerPoint or Canva slides.</p>
         )}
         <footer>
           <button type="button" onClick={onClose}>Cancel</button>
-          <button class="main">Add to Run of Show</button>
+          <button class="main">Add to Cue Sheet</button>
         </footer>
       </form>
     </Modal>

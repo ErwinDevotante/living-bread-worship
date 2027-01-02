@@ -478,7 +478,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
           )}
         </div>
       )}
-      {!live && <VoiceMemoBox songId={song.songId || song.id} />}
+      {!live && (p.showMemo || p.showVoiceMemo) && <VoiceMemoBox songId={song.songId || song.id} />}
       {mine?.text && <button class="mynote" onClick={() => setWriting(mine.text)}><Icon n="note" /><span>{mine.text}</span></button>}
       {(note || capo > 0) && <p class="cue">{capo > 0 && <><b>Capo {capo}</b> Chords are shown as you play them. </>}{note && <><b>Note</b> {note}</>}</p>}
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}

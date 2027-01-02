@@ -52,7 +52,7 @@ async function scanCache(cacheName) {
 export function StoragePage() {
   const u = user.use();
   const tracks = useList(u ? 'tracks' : null, { where: [['ownerId', '==', u?.uid]] });
-  const songs = useList(u ? 'songs' : null, { limit: 400 });
+  const songs = useList(u ? 'songs' : null, { order: ['updatedAt', 'desc'], limit: 400 });
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [cloudUse, setCloudUse] = useState(null);

@@ -12,6 +12,7 @@ import {
   chunkSectionLines,
   formatCountdown,
   makeBroadcastState,
+  wrapObsLowerThird,
 } from './booth-utils.js';
 import {
   readLocalSnapshot,
@@ -96,8 +97,18 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
     }
   }, [compact, mode, kind, fitSig]);
 
+  const bgObj = BACKGROUNDS.find(b => b.id === s.bg);
+  const showCrossMotif = !s.bgImage && mode !== 'black' && bgObj?.motif === 'cross';
   return (
     <div ref={boxRef} class={`lbw-canvas${compact ? ' is-compact' : ''}${isMotion && mode !== 'black' ? ' is-motion' : ''}`} style={style}>
+      {showCrossMotif && (
+        <svg class="lbw-cross-bg" viewBox="0 0 1600 900" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+          <g fill="rgba(255,229,154,0.16)">
+            <rect x="782" y="130" width="36" height="580" rx="6" />
+            <rect x="650" y="290" width="300" height="36" rx="6" />
+          </g>
+        </svg>
+      )}
       {mode === 'black' ? null : mode === 'logo' ? (
         <div class="lbw-logo-hold">
           {showLogoMark && <img src="/logo.webp" alt="Living Bread Worship" />}
@@ -297,20 +308,22 @@ export function ProjectorPage({ id, itemId }) {
 export function ObsPage({ id }) {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const forcedStyle = params.get('style'); // 'lower' | 'full' | null (follow booth)
+  const bgParam = params.get('bg') === 'green' ? 'green' : 'transparent';
   const u = user.use();
   const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
   const [localState, setLocalState] = useState(() => readLocalSnapshot(id));
   const [pdfSrc, setPdfSrc] = useState('');
 
-  // Ensure OBS CEF background stays 100% transparent
+  // Keep OBS CEF background transparent by default (or chroma green with ?bg=green)
   useEffect(() => {
-    document.documentElement.classList.add('obs-transparent');
-    document.body.classList.add('obs-transparent');
+    const cls = bgParam === 'green' ? 'obs-green' : 'obs-transparent';
+    document.documentElement.classList.add(cls);
+    document.body.classList.add(cls);
     return () => {
-      document.documentElement.classList.remove('obs-transparent');
-      document.body.classList.remove('obs-transparent');
+      document.documentElement.classList.remove('obs-transparent', 'obs-green');
+      document.body.classList.remove('obs-transparent', 'obs-green');
     };
-  }, []);
+  }, [bgParam]);
 
   useEffect(() => {
     const offChan = subscribeBoothChannel(id, msg => {
@@ -341,11 +354,17 @@ export function ObsPage({ id }) {
   }, [state?.kind, state?.pdfKey]);
 
   const obsMode = forcedStyle === 'full' || forcedStyle === 'lower' ? forcedStyle : (state?.obsMode || 'lower');
-  const hidden = !state || state.mode !== 'normal' || state.kind === 'ppt_handoff' || state.kind === 'blank' || (state.kind === 'song' && !(state.lines || []).length && !state.heading);
+  const obsLayer = state?.obsLayer || 'follow';
+  const customObsCard = obsLayer === 'sermon' && (state?.sermon?.speaker || state?.sermon?.title || state?.sermon?.text)
+    ? 'sermon'
+    : obsLayer === 'upnext' && state?.obsUpNext
+      ? 'upnext'
+      : '';
+  const hidden = obsLayer === 'hidden' || (!customObsCard && (!state || state.mode !== 'normal' || state.kind === 'ppt_handoff' || state.kind === 'blank' || (state.kind === 'song' && !(state.lines || []).length && !state.heading)));
 
-  if (obsMode === 'full') {
+  if (obsMode === 'full' && !customObsCard) {
     return (
-      <div class="lbw-obs-root is-full">
+      <div class={'lbw-obs-root is-full' + (bgParam === 'green' ? ' is-green' : '')}>
         {!hidden && (state.kind === 'pdf' && pdfSrc
           ? <img class="lbw-obs-pdf" src={pdfSrc} alt={state.heading || 'Slide'} />
           : <SlideCanvas state={state} showLogoMark={state.mode === 'logo'} />)}
@@ -354,13 +373,29 @@ export function ObsPage({ id }) {
   }
 
   return (
-    <div class="lbw-obs-root is-lower">
-      <div class={'lbw-lower-third' + (hidden ? ' is-hidden' : '')} key={state?.seq || 0} aria-live="polite">
+    <div class={'lbw-obs-root is-lower' + (bgParam === 'green' ? ' is-green' : '')}>
+      <div class={'lbw-lower-third' + (hidden ? ' is-hidden' : '')} key={`${obsLayer}:${state?.seq || 0}`} aria-live="polite">
         {!hidden && (
-          <div class="lbw-lt-band">
-            {state.kind === 'scripture' ? (
+          <div class={'lbw-lt-band' + (customObsCard ? ` is-${customObsCard}` : '')}>
+            {customObsCard === 'sermon' ? (
+              <div class="lbw-lt-sermon">
+                {state.sermon.title && <p class="lbw-lt-head">{state.sermon.title}</p>}
+                <div class="lbw-lt-meta">
+                  {state.sermon.speaker && <b>{state.sermon.speaker}</b>}
+                  {state.sermon.text && <span>{state.sermon.text}</span>}
+                </div>
+              </div>
+            ) : customObsCard === 'upnext' ? (
+              <div class="lbw-lt-upnext">
+                <small class="lbw-lt-head">Coming Up Next</small>
+                <p class="lbw-lt-text">{state.obsUpNext}</p>
+              </div>
+            ) : state.kind === 'scripture' ? (
               <>
-                <p class="lbw-lt-text">{(state.lines || []).join(' ')}</p>
+                {wrapObsLowerThird((state.lines || []).join(' '), 58).slice(0, 2).map((line, i) => (
+                  <p key={i} class="lbw-lt-text">{line}</p>
+                ))}
+                {state.secondary?.[0] && <p class="lbw-lt-sub">{state.secondary[0]}</p>}
                 <div class="lbw-lt-meta">
                   <span>{state.heading}</span>
                   {state.total > 1 && <span class="lbw-lt-part">{state.part} / {state.total}</span>}

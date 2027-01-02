@@ -5,6 +5,7 @@ import { detectTrack } from './detect/run.js';
 import { clock, guessKey, layoutSections, parseChart, semitonesBetween } from './music.js';
 import { Choice, Icon, Loading, Modal, api, files as disk, toast, useDoc, user } from './ui.jsx';
 import { useAppRole } from './data.js';
+import { companionApiOrigin, getCloudGpuUrl } from './local-server.js';
 import { canManageRecord } from './worship-utils.js';
 
 const ACCEPT = 'audio/*,.mp3,.wav,.m4a,.mp4,.aac,.flac,.ogg';
@@ -104,8 +105,9 @@ export function TrackModal({ song, onClose }) {
   useEffect(() => {
     if (isLocal) { setUse({ allowed: false }); setShare(false); }
     else api('/usage').then(x => { setUse(x); if (!x.allowed) setShare(false); }).catch(() => { setUse({ allowed: false }); setShare(false); });
+    const origin = companionApiOrigin();
     fetch('/api/split-cloud/status').then(r => r.ok ? r.json() : null).then(d => { if (d?.configured) setCloudOk(true); }).catch(() => {});
-    fetch('/api/yt-status').then(r => r.ok ? r.json() : null).then(d => { if (d) setYtStatus(d); }).catch(() => {});
+    fetch(`${origin}/api/yt-status`).then(r => r.ok ? r.json() : null).then(d => { if (d) setYtStatus(d); }).catch(() => {});
     (async () => {
       const g = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
       const fetched = await fetch('/model/list.json').then(r => r.json()).catch(() => []);
@@ -132,7 +134,7 @@ export function TrackModal({ song, onClose }) {
     if (!videoId) return;
     setErr(''); setYtGrabbing(videoId);
     try {
-      const res = await fetch('/api/yt-audio?id=' + encodeURIComponent(videoId));
+      const res = await fetch(`${companionApiOrigin()}/api/yt-audio?id=${encodeURIComponent(videoId)}`);
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.error || 'Could not capture YouTube audio on this server.');
@@ -180,7 +182,7 @@ export function TrackModal({ song, onClose }) {
         ))}</ul>}
       </div>
       <Choice label="Splitter engine" value={engine} onChange={setEngine} items={[['local', 'Faster Browser AI'], ['cloud', cloudOk ? 'Cloud GPU (Fastest)' : 'Cloud GPU (Server Setup)']]} />
-      {engine === 'cloud' && !cloudOk && <p class="hint">Cloud GPU isn't connected on this server yet (set <code>GPU_SPLITTER_URL</code> in server settings). Switch back to Faster Browser AI to split immediately on your device.</p>}
+      {engine === 'cloud' && !cloudOk && <p class="hint">{getCloudGpuUrl() ? `Custom Cloud GPU URL (${getCloudGpuUrl()}) is saved in Preferences, but the server proxy needs GPU_SPLITTER_URL configured.` : "Cloud GPU isn't connected on this server yet (set GPU_SPLITTER_URL in server settings)."} Switch back to Faster Browser AI to split immediately on your device.</p>}
       {engine === 'local' && (models === undefined ? <Loading /> : !models.length ? <p class="bad">The splitting models are missing from the site. Publish the app again.</p>
         : <fieldset class="cards"><legend>Splitting model</legend>{models.map(m => {
           const ios = isIOS();

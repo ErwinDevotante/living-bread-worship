@@ -149,10 +149,35 @@ export async function deletePdfDeck(deck) {
 }
 
 /* ---------- Booth Run-of-Show Persistence ---------- */
+const PREFS_ID = '__global_prefs__';
+
 export async function loadRunOfShow(setId) {
   return files('booth_sets', s => s.get(setId)).catch(() => null);
 }
 
 export async function saveRunOfShow(setId, data) {
   return files('booth_sets', s => s.put({ id: setId, ...data, updatedAt: Date.now() }), true).catch(() => {});
+}
+
+export async function loadBoothPrefs() {
+  const rec = await files('booth_sets', s => s.get(PREFS_ID)).catch(() => null);
+  return {
+    recentVerses: Array.isArray(rec?.recentVerses) ? rec.recentVerses : [],
+    pinnedVerses: Array.isArray(rec?.pinnedVerses) ? rec.pinnedVerses : [],
+    readingQueue: Array.isArray(rec?.readingQueue) ? rec.readingQueue : [],
+    customBgDataUrl: typeof rec?.customBgDataUrl === 'string' ? rec.customBgDataUrl : '',
+    lastSetup: rec?.lastSetup && typeof rec.lastSetup === 'object' ? rec.lastSetup : null,
+  };
+}
+
+export async function saveBoothPrefs(patch = {}) {
+  const cur = await loadBoothPrefs();
+  return files('booth_sets', s => s.put({ id: PREFS_ID, ...cur, ...patch, updatedAt: Date.now() }), true).catch(() => {});
+}
+
+export async function listBoothSets(excludeId = '') {
+  const all = await files('booth_sets', s => s.getAll()).catch(() => []);
+  return (all || [])
+    .filter(r => r?.id && r.id !== PREFS_ID && r.id !== excludeId && Array.isArray(r.items) && r.items.length > 0)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }

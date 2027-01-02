@@ -127,3 +127,74 @@ test('chunkSectionLines strips parenthetical chord progressions, slash chords, a
   assert.match(allText, /Yahweh, Yahweh/);
   assert.ok(!/Asus|E\/G#m|BASS ONLY/i.test(allText), `Expected chords/cues stripped, got:\n${allText}`);
 });
+
+test('extractBibleRange skips empty merged verse tags and handles ranges', async () => {
+  const { extractBibleRange } = await import('../src/app/booth-utils.js');
+  const chapter = {
+    verses: [
+      { n: 1, text: 'Si Yahweh ang aking pastol' },
+      { n: 2, text: '' },
+      { n: 3, text: '   ' },
+      { n: 4, text: 'Kahit ako ay lumakad sa lilim ng kamatayan' },
+    ],
+  };
+  const range = extractBibleRange(chapter, 1, 4);
+  assert.deepEqual(range.map(v => v.n), [1, 4]);
+  assert.equal(extractBibleRange(chapter, 2, 3).length, 0);
+});
+
+test('buildDualScriptureSlides and wrapObsLowerThird handle tl/en/bilingual and 2-line wrap', async () => {
+  const { buildDualScriptureSlides, wrapObsLowerThird } = await import('../src/app/booth-utils.js');
+  const tl = [{ n: 16, text: 'Sapagkat gayon na lamang ang pag-ibig ng Diyos sa sangkatauhan' }];
+  const en = [{ n: 16, text: 'For God so loved the world that he gave his one and only Son' }];
+  const bi = buildDualScriptureSlides('Juan 3:16', tl, en, 'bilingual', 150);
+  assert.equal(bi.length, 1);
+  assert.equal(bi[0].secondary[0], en[0].text);
+  const enOnly = buildDualScriptureSlides('Juan 3:16', tl, en, 'en', 150);
+  assert.equal(enOnly[0].lines[0], en[0].text);
+  assert.deepEqual(enOnly[0].secondary, []);
+  const wrapped = wrapObsLowerThird('Sapagkat gayon na lamang ang pag-ibig ng Diyos sa sangkatauhan at ibinigay niya ang kanyang Anak', 54);
+  assert.ok(wrapped.length <= 2 && wrapped.length >= 1);
+  assert.ok(wrapped.join(' ').includes('sangkatauhan'));
+});
+
+test('stageSlideToLive promotes preview to live and strips whisper fields', async () => {
+  const { stageSlideToLive, makeBroadcastState } = await import('../src/app/booth-utils.js');
+  const prev = makeBroadcastState({ kind: 'song', lines: ['Old'] });
+  const preview = { kind: 'scripture', lines: ['Juan 3:16'], whisper: 'Secret stage note', memberWhisper: 'Mic low' };
+  const next = stageSlideToLive(preview, prev, { obsLayer: 'sermon' });
+  assert.equal(next.seq, prev.seq + 1);
+  assert.equal(next.obsLayer, 'sermon');
+  assert.equal(next.mode, 'normal');
+  assert.equal('whisper' in next, false);
+  assert.equal('memberWhisper' in next, false);
+});
+
+test('exportServicePack and validateServicePack validate schema and filter invalid items', async () => {
+  const { exportServicePack, validateServicePack } = await import('../src/app/booth-utils.js');
+  const pack = exportServicePack({
+    title: 'Sunday Worship',
+    bg: 'cross-still',
+    bibleReadings: ['Juan 3:16-18'],
+    items: [
+      { id: '1', kind: 'song', title: 'Great Is Thy Faithfulness' },
+      { id: '2', kind: 'bogus', title: 'Bad Cue' },
+    ],
+  });
+  const ok = validateServicePack(pack);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.pack.bg, 'cross-still');
+  assert.equal(ok.pack.items.length, 1);
+  assert.equal(ok.pack.items[0].title, 'Great Is Thy Faithfulness');
+  assert.equal(validateServicePack({ app: 'other' }).ok, false);
+});
+
+test('buildServiceTemplate and findMacroTargetIndex locate worship phases cleanly', async () => {
+  const { buildServiceTemplate, findMacroTargetIndex } = await import('../src/app/booth-utils.js');
+  const ros = buildServiceTemplate([{ id: 's1', kind: 'song', title: 'Goodness of God' }], 1000);
+  assert.equal(ros[findMacroTargetIndex(ros, 'pre')].kind, 'countdown');
+  assert.equal(ros[findMacroTargetIndex(ros, 'worship')].id, 's1');
+  assert.equal(ros[findMacroTargetIndex(ros, 'sermon')].kind, 'ppt_handoff');
+  assert.equal(ros[findMacroTargetIndex(ros, 'closing')].kind, 'announcement');
+});
+

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Icon, MemberName, Modal, Tabs, attempt, confirmBox, files as disk, go, share, toast, useDoc, useList, useNet, user } from './ui.jsx';
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
-import { createSetlist, day, syncDirectory, today, useAppRole, useDirectory } from './data.js';
+import { createSetlist, day, propagateSongToSetlists, syncDirectory, today, useAppRole, useDirectory } from './data.js';
 import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicateSetlists, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
 import { canManageRecord, roleEmoji, smartTitleCase } from './worship-utils.js';
 
@@ -171,16 +171,8 @@ export function DuplicateFinder({ songs, sets, onClose }) {
       `Keep "${keep.title}" and remove ${others.length} other copy${others.length > 1 ? 's' : ''}. Setlists referencing removed copies will be updated to point to the kept song.`,
       'Merge',
     )) return;
-    const dropIds = new Set(others.map(x => x.id));
-    let remapped = 0;
-    const allSets = sets || await new Promise(ok => { let off; off = db.watchList('setlists', { limit: 300 }, x => { ok(x); setTimeout(() => off?.()); }); });
-    for (const s of allSets || []) {
-      const items = s.items || [];
-      if (!items.some(it => dropIds.has(it.songId))) continue;
-      if (!canManageRecord(s, u, appRole)) continue;
-      await db.update('setlists/' + s.id, { items: items.map(it => dropIds.has(it.songId) ? { ...it, songId: keep.id } : it), updatedAt: Date.now() });
-      remapped++;
-    }
+    const dropIds = others.map(x => x.id);
+    const remapped = await propagateSongToSetlists(keep, { replaceIds: dropIds }, u, appRole);
     for (const d of others) await db.del('songs/' + d.id);
     toast(`Kept "${keep.title}"${remapped ? ` · updated ${remapped} setlist${remapped > 1 ? 's' : ''}` : ''}`);
   });
@@ -405,7 +397,7 @@ export function AdminPanel({ onClose, teams = [] }) {
   const adminDoc = useDoc(u ? 'app/admin' : null);
   const myRoleDoc = useDoc(u ? `roles/${u.uid}` : null);
   const myProf = useDoc(u ? `users/${u.uid}/profile/main` : null);
-  const allRoles = useList(u ? 'roles' : null);
+  const allRoles = useList(u ? 'roles' : null, { limit: 200 });
   const roleByUid = Object.fromEntries((allRoles || []).map(r => [r.id, r.role]));
   const isOwner = !!(u && adminDoc?.superAdminUid === u.uid);
   const myAppRole = isOwner ? 'super_admin' : (myRoleDoc?.role || myProf?.appRole || (isLocal ? 'super_admin' : 'member'));

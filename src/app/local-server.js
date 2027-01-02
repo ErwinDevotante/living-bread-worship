@@ -3,6 +3,15 @@
 const KEY_COMPANION = 'livingbread:companionUrl';
 const KEY_GPU = 'livingbread:cloudGpuUrl';
 
+let companionActive = false;
+
+export function normalizeServerUrl(raw = '') {
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  return `http://${s}`;
+}
+
 export function getCompanionUrl() {
   try {
     return localStorage.getItem(KEY_COMPANION) || '';
@@ -13,7 +22,7 @@ export function getCompanionUrl() {
 
 export function setCompanionUrl(url) {
   try {
-    localStorage.setItem(KEY_COMPANION, String(url || '').trim());
+    localStorage.setItem(KEY_COMPANION, normalizeServerUrl(url));
   } catch {}
 }
 
@@ -27,26 +36,51 @@ export function getCloudGpuUrl() {
 
 export function setCloudGpuUrl(url) {
   try {
-    localStorage.setItem(KEY_GPU, String(url || '').trim());
+    localStorage.setItem(KEY_GPU, normalizeServerUrl(url));
   } catch {}
 }
 
-export async function probeCompanion() {
+export function isCompanionActive() {
+  return companionActive;
+}
+
+export function companionApiOrigin() {
   const saved = getCompanionUrl();
-  const candidates = [...new Set([saved, 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3845', 'http://127.0.0.1:3845', globalThis.location?.origin]).filter(Boolean)];
+  if (saved) return saved;
+  const h = globalThis.location?.hostname || '';
+  if (h === 'localhost' || h === '127.0.0.1' || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) {
+    return globalThis.location?.origin || '';
+  }
+  return '';
+}
+
+export async function probeCompanion(overrideUrl = '') {
+  const saved = getCompanionUrl();
+  const custom = normalizeServerUrl(overrideUrl);
+  const candidates = [...new Set([
+    custom,
+    saved,
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:3845',
+    'http://127.0.0.1:3845',
+    globalThis.location?.origin,
+  ]).filter(Boolean)];
   for (const origin of candidates) {
     try {
-      const clean = origin.replace(/\/+$/, '');
+      const clean = normalizeServerUrl(origin);
       const r = await fetch(`${clean}/api/yt-status`, { signal: AbortSignal.timeout(2000) });
       if (r.ok) {
         const d = await r.json();
         if (d && d.search) {
+          companionActive = true;
           if (clean !== saved) setCompanionUrl(clean);
           return { url: clean, status: d };
         }
       }
     } catch {}
   }
+  companionActive = false;
   return null;
 }
 

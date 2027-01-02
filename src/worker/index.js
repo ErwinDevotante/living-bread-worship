@@ -1,6 +1,6 @@
 // The whole server: serves settings, searches chord directories & YouTube, and keeps the band's audio in Workers KV.
 // Everything here runs on Cloudflare's Free plan, which stops at its limits and never bills.
-import { HttpError, firebaseConfig, requireAllowed, requireUser } from './auth.js';
+import { HttpError, firebaseConfig, requireAllowed, requireUser, resolveAllowed } from './auth.js';
 import { fetchChordChart, searchChordDirectories, searchYouTube } from './search.js';
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
@@ -19,6 +19,17 @@ async function stored(env, prefix = 'a/') {
   const keys = []; let cursor;
   do { const l = await env.AUDIO.list({ prefix, cursor }); keys.push(...l.keys); cursor = l.list_complete ? null : l.cursor; } while (cursor);
   return keys;
+}
+const USAGE_TTL_MS = 120_000;
+let usageCache = { used: 0, at: 0 };
+async function cachedUsage(env) {
+  if (usageCache.at && Date.now() - usageCache.at < USAGE_TTL_MS) return usageCache.used;
+  const used = total(await stored(env));
+  usageCache = { used, at: Date.now() };
+  return used;
+}
+function adjustUsage(delta) {
+  if (usageCache.at) usageCache.used = Math.max(0, usageCache.used + delta);
 }
 const total = keys => keys.reduce((a, k) => a + (k.metadata?.size || 0), 0);
 
@@ -98,7 +109,8 @@ async function route(req, env, url, ctx) {
 
   if (is('GET', '/api/usage')) {
     const u = await requireUser(req, env, url);
-    return json({ used: total(await stored(env)), limit: MAX_TOTAL, allowed: u.allowed });
+    const allowed = await resolveAllowed(u, env);
+    return json({ used: await cachedUsage(env), limit: MAX_TOTAL, allowed });
   }
 
   // Keys hold a random id, so only people who were given the address can open a file.
@@ -115,10 +127,10 @@ async function route(req, env, url, ctx) {
     if (!Object.hasOwn(TYPES, ext)) throw new HttpError(415, 'Use an MP3, WAV, M4A, AAC, FLAC or OGG file.');
     if (!size) throw new HttpError(411, 'The file is empty.');
     if (size > MAX_FILE) throw new HttpError(413, 'Each part can be up to 24 MB. Save it as an MP3 first.');
-    if (total(await stored(env)) + size > MAX_TOTAL) throw new HttpError(507, 'The band\'s storage is full. Delete a backing track you no longer use, or keep this one on your device.');
+    if (await cachedUsage(env) + size > MAX_TOTAL) throw new HttpError(507, 'The band\'s storage is full. Delete a backing track you no longer use, or keep this one on your device.');
     const group = url.searchParams.get('group'), id = /^[\w-]{36}$/.test(group || '') ? group : crypto.randomUUID(), key = `a/${u.uid}/${id}/${name}.${ext}`;
-    try { await env.AUDIO.put(key, req.body, { metadata: { size, type: TYPES[ext] } }); }
-    catch (e) { console.error(e); throw new HttpError(507, 'Today\'s free upload limit is used up. Try again tomorrow, or keep this track on your device.'); }
+    try { await env.AUDIO.put(key, req.body, { metadata: { size, type: TYPES[ext] } }); adjustUsage(size); }
+    catch (e) { usageCache.at = 0; console.error(e); throw new HttpError(507, 'Today\'s free upload limit is used up. Try again tomorrow, or keep this track on your device.'); }
     return json({ key, group: id });
   }
 
@@ -126,7 +138,9 @@ async function route(req, env, url, ctx) {
     const u = await requireAllowed(req, env, url), { group } = await req.json();
     if (!/^[\w-]{36}$/.test(group || '')) throw new HttpError(400, 'Nothing to delete.');
     const keys = await stored(env, `a/${u.uid}/${group}/`);
-    for (const k of keys) await env.AUDIO.delete(k.name);
+    let freed = 0;
+    for (const k of keys) { freed += k.metadata?.size || 0; await env.AUDIO.delete(k.name); }
+    adjustUsage(-freed);
     return json({ deleted: keys.length });
   }
   throw new HttpError(404, 'Not found');

@@ -4,13 +4,54 @@
 
 export const BACKGROUNDS = [
   { id: 'midnight', label: 'Midnight Blue', type: 'motion', css: 'radial-gradient(circle at 20% 20%, #1d4e78 0%, #0f1f33 55%, #070d16 100%)' },
+  { id: 'cross-still', label: 'Cross Sanctuary', type: 'still', css: 'radial-gradient(circle at 50% 35%, rgba(255,229,154,.22) 0%, transparent 45%), linear-gradient(180deg, #163954 0%, #0c1d2b 65%, #071018 100%)', motif: 'cross' },
   { id: 'dawn',     label: 'Warm Dawn',     type: 'motion', css: 'radial-gradient(circle at 75% 25%, #8a5630 0%, #3a2433 55%, #12101a 100%)' },
   { id: 'forest',   label: 'Deep Forest',   type: 'motion', css: 'radial-gradient(circle at 30% 75%, #1e5445 0%, #0e2926 55%, #071212 100%)' },
   { id: 'gold',     label: 'Sanctuary Gold',type: 'motion', css: 'radial-gradient(circle at 60% 20%, #7d6220 0%, #2f2a1f 58%, #0f0e0b 100%)' },
-  { id: 'royal',    label: 'Royal Slate',   type: 'motion', css: 'radial-gradient(circle at 80% 70%, #31416e 0%, #161f38 55%, #090d18 100%)' },
+  { id: 'royal',    label: 'Royal Slate',   type: 'still',  css: 'radial-gradient(circle at 80% 70%, #31416e 0%, #161f38 55%, #090d18 100%)' },
   { id: 'black',    label: 'Solid Black',   type: 'solid',  css: '#000000' },
   { id: 'green',    label: 'Chroma Green',  type: 'solid',  css: '#00b140' },
 ];
+
+export const SERVICE_MACROS = [
+  ['pre', 'Pre-service'],
+  ['worship', 'Worship'],
+  ['sermon', 'Sermon'],
+  ['closing', 'Closing'],
+];
+
+export const PINNED_VERSE_PRESETS = [
+  { id: 'pin-offering', label: 'Offering', ref: '2 Mga Taga-Corinto 9:7' },
+  { id: 'pin-benediction', label: 'Benediction', ref: 'Mga Bilang 6:24-26' },
+  { id: 'pin-communion', label: 'Communion', ref: '1 Mga Taga-Corinto 11:23-26' },
+];
+
+export function buildServiceTemplate(setItems = [], now = Date.now()) {
+  const mk = (id, kind, title, extra = {}) => ({ id, kind, title, ...extra });
+  return [
+    mk('tpl-cd', 'countdown', 'Worship starts in', { phase: 'pre', subtitle: 'Jesus the Living Bread Church', countdownTo: now + 5 * 60e3 }),
+    mk('tpl-welcome', 'announcement', 'Welcome to Worship', { phase: 'pre', body: 'We are glad you are here!\nPlease silence your phones.', footer: 'Jesus the Living Bread Church' }),
+    ...setItems.map(it => ({ ...it, phase: 'worship' })),
+    mk('tpl-tithes', 'announcement', 'Opening Prayer & Tithes', { phase: 'worship', body: 'Giving cheerfully unto the Lord', footer: '2 Mga Taga-Corinto 9:7' }),
+    mk('tpl-sermon-ppt', 'ppt_handoff', 'Sermon (PPT / Canva Handoff)', { phase: 'sermon' }),
+    mk('tpl-ann', 'announcement', 'Church Announcements', { phase: 'closing', body: 'Midweek Prayer — Wednesday 7:00 PM\nYouth Fellowship — Saturday 4:00 PM', footer: 'Jesus the Living Bread Church' }),
+    mk('tpl-close', 'announcement', 'Closing & Benediction', { phase: 'closing', body: 'Go in the peace and grace of our Lord Jesus Christ.', footer: 'Mga Bilang 6:24-26' }),
+  ];
+}
+
+export function findMacroTargetIndex(ros = [], macro = 'pre') {
+  if (!Array.isArray(ros) || !ros.length) return -1;
+  const byPhase = ros.findIndex(item => item.phase === macro);
+  if (byPhase >= 0) return byPhase;
+  if (macro === 'pre') return ros.findIndex(i => i.kind === 'countdown' || /welcome/i.test(i.title || ''));
+  if (macro === 'worship') return ros.findIndex(i => i.kind === 'song');
+  if (macro === 'sermon') return ros.findIndex(i => i.kind === 'ppt_handoff' || i.kind === 'pdf' || /sermon|reading|message/i.test(i.title || ''));
+  if (macro === 'closing') {
+    const rev = [...ros].reverse().findIndex(i => i.kind === 'announcement' || /closing|benediction|announcement/i.test(i.title || ''));
+    return rev >= 0 ? ros.length - 1 - rev : ros.length - 1;
+  }
+  return 0;
+}
 
 export const STAGE_CUES = ['Repeat', 'Bridge', 'Tag', 'Hold', 'Soft', 'All In'];
 export const WHISPER_PRESETS = ['1 more chorus', 'Skip bridge', 'Go to tag', 'Hold on pad', 'Mic 2 low battery', 'Pastor ready'];
@@ -264,24 +305,71 @@ export function chunkVerseText(text = '', maxChars = 128) {
 }
 
 /**
- * Builds lower-third & projector slide arrays from selected verses.
- * Returns [{ heading, lines: [chunk], ref, part, total }].
+ * Extracts verses in [verseStart..verseEnd], skipping/bridging empty merged XML <verse> tags
+ * so blank placeholder verses never flash as empty slides.
  */
-export function buildScriptureSlides(refLabel = '', verses = [], maxChars = 128) {
+export function extractBibleRange(chapterData, verseStart = null, verseEnd = null) {
+  const raw = Array.isArray(chapterData?.verses) ? chapterData.verses : [];
+  const nonEmpty = raw
+    .map(v => ({ n: Number(v?.n), text: String(v?.text || '').replace(/\s+/g, ' ').trim() }))
+    .filter(v => Number.isFinite(v.n) && v.n > 0 && v.text.length > 0);
+  if (!nonEmpty.length) return [];
+  if (verseStart == null) return nonEmpty.slice(0, 6);
+  const a = Math.min(Number(verseStart), Number(verseEnd ?? verseStart));
+  const b = Math.max(Number(verseStart), Number(verseEnd ?? verseStart));
+  return nonEmpty.filter(v => v.n >= a && v.n <= b);
+}
+
+/**
+ * Wraps a verse or line into at most 2 crisp lines for OBS lower-thirds.
+ */
+export function wrapObsLowerThird(text = '', maxLineChars = 54) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLineChars) return [clean];
+  const mid = Math.floor(clean.length / 2);
+  let cut = clean.lastIndexOf(' ', mid + 8);
+  if (cut < Math.floor(clean.length * 0.28)) cut = clean.indexOf(' ', mid);
+  if (cut < 0) return [clean];
+  return [clean.slice(0, cut).trim(), clean.slice(cut).trim()].filter(Boolean);
+}
+
+/**
+ * Builds scripture slides with optional dual-version support ('tl' | 'en' | 'bilingual').
+ * Each verse (or natural chunk of a very long verse) is queued as its own slide.
+ */
+export function buildDualScriptureSlides(refLabel = '', primaryVerses = [], secondaryVerses = [], langMode = 'tl', maxChars = 150) {
+  const secMap = new Map((secondaryVerses || []).map(v => [Number(v.n), String(v.text || '').trim()]));
+  const chosenPrimary = langMode === 'en' && secondaryVerses?.length ? secondaryVerses : primaryVerses;
   const parts = [];
-  for (const v of verses || []) {
-    const prefix = verses.length > 1 ? `${v.n} ` : '';
-    const chunks = chunkVerseText(prefix + v.text, maxChars);
-    for (const c of chunks) parts.push({ text: c, verseNum: v.n });
+  for (const v of chosenPrimary || []) {
+    const clean = String(v?.text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const prefix = chosenPrimary.length > 1 ? `${v.n} ` : '';
+    const chunks = chunkVerseText(prefix + clean, maxChars);
+    const secText = langMode === 'bilingual' ? (secMap.get(Number(v.n)) || '') : '';
+    for (let ci = 0; ci < chunks.length; ci++) {
+      parts.push({
+        text: chunks[ci],
+        secondaryText: ci === 0 ? secText : '',
+        verseNum: v.n,
+      });
+    }
   }
   if (!parts.length) return [];
   return parts.map((p, i) => ({
     heading: refLabel,
     lines: [p.text],
+    secondary: p.secondaryText ? [p.secondaryText] : [],
     part: i + 1,
     total: parts.length,
     verseNum: p.verseNum,
+    kind: 'scripture',
   }));
+}
+
+export function buildScriptureSlides(refLabel = '', verses = [], maxChars = 128) {
+  return buildDualScriptureSlides(refLabel, verses, [], 'tl', maxChars).map(({ kind: _k, secondary: _s, ...s }) => s);
 }
 
 /**
@@ -434,6 +522,9 @@ export function makeBroadcastState(patch = {}, prev = null) {
     bg: 'midnight',
     bgImage: '',
     obsMode: 'lower',
+    obsLayer: 'follow', // 'follow' | 'hidden' | 'upnext' | 'sermon'
+    obsUpNext: '',
+    sermon: { speaker: '', title: '', text: '' },
     itemId: '',
     slideIdx: 0,
     updatedAt: 0,
@@ -448,5 +539,90 @@ export function makeBroadcastState(patch = {}, prev = null) {
     mode: nextMode,
     updatedAt: Date.now(),
     seq: (Number(base.seq) || 0) + 1,
+  };
+}
+
+/**
+ * Transitions a staged Preview state into Program (Live) cleanly, stripping any whisper fields.
+ */
+export function stageSlideToLive(previewState = {}, prevLive = null, overrides = {}) {
+  const { whisper: _w, whisperStamp: _ws, whisperFrom: _wf, memberWhisper: _mw, memberWhisperStamp: _mws, memberWhisperFrom: _mwf, ...safePreview } = previewState || {};
+  return makeBroadcastState({
+    ...safePreview,
+    ...overrides,
+    mode: overrides.mode ?? safePreview.mode ?? 'normal',
+  }, prevLive);
+}
+
+/**
+ * Creates a portable offline Service Pack (.json) payload.
+ */
+export function exportServicePack({ title = 'Sunday Service', date = '', items = [], bibleReadings = [], announcements = [], countdownPreset = 5, bg = 'midnight', obsMode = 'lower', sermon = null } = {}) {
+  return {
+    app: 'lbw-service-pack',
+    version: 1,
+    exportedAt: Date.now(),
+    title: String(title || 'Sunday Service').slice(0, 120),
+    date: String(date || ''),
+    countdownPreset: Math.max(1, Math.min(120, Number(countdownPreset) || 5)),
+    bg: String(bg || 'midnight'),
+    obsMode: obsMode === 'full' ? 'full' : 'lower',
+    sermon: sermon && typeof sermon === 'object' ? {
+      speaker: String(sermon.speaker || '').slice(0, 120),
+      title: String(sermon.title || '').slice(0, 160),
+      text: String(sermon.text || '').slice(0, 120),
+    } : { speaker: '', title: '', text: '' },
+    bibleReadings: Array.isArray(bibleReadings) ? bibleReadings.slice(0, 40).map(r => String(r || '').trim()).filter(Boolean) : [],
+    announcements: Array.isArray(announcements) ? announcements.slice(0, 20) : [],
+    items: Array.isArray(items) ? items.slice(0, 80).map(it => ({
+      id: String(it.id || ''),
+      kind: String(it.kind || 'announcement'),
+      title: String(it.title || 'Item').slice(0, 160),
+      ...(it.phase ? { phase: String(it.phase) } : {}),
+      ...(it.artist ? { artist: String(it.artist) } : {}),
+      ...(it.key ? { key: String(it.key) } : {}),
+      ...(it.chart ? { chart: String(it.chart) } : {}),
+      ...(Array.isArray(it.order) ? { order: it.order } : {}),
+      ...(it.songId ? { songId: String(it.songId) } : {}),
+      ...(it.body != null ? { body: String(it.body) } : {}),
+      ...(it.footer != null ? { footer: String(it.footer) } : {}),
+      ...(it.subtitle != null ? { subtitle: String(it.subtitle) } : {}),
+      ...(Array.isArray(it.verses) ? { verses: it.verses } : {}),
+      ...(Array.isArray(it.slides) ? { slides: it.slides } : {}),
+    })) : [],
+  };
+}
+
+const ALLOWED_PACK_KINDS = new Set(['song', 'scripture', 'announcement', 'countdown', 'ppt_handoff', 'pdf', 'blank']);
+export function validateServicePack(raw) {
+  if (!raw || typeof raw !== 'object' || raw.app !== 'lbw-service-pack') {
+    return { ok: false, error: 'Not a valid Living Bread Worship Service Pack (.json).' };
+  }
+  const items = Array.isArray(raw.items)
+    ? raw.items.filter(it => it && typeof it === 'object' && ALLOWED_PACK_KINDS.has(it.kind) && String(it.title || '').trim())
+    : [];
+  const bibleReadings = Array.isArray(raw.bibleReadings)
+    ? raw.bibleReadings.map(r => String(r || '').trim()).filter(Boolean).slice(0, 40)
+    : [];
+  const announcements = Array.isArray(raw.announcements)
+    ? raw.announcements.filter(a => a && typeof a === 'object' && String(a.title || a.body || '').trim()).slice(0, 20)
+    : [];
+  return {
+    ok: true,
+    pack: {
+      title: String(raw.title || 'Imported Service Pack').slice(0, 120),
+      date: String(raw.date || ''),
+      countdownPreset: Math.max(1, Math.min(120, Number(raw.countdownPreset) || 5)),
+      bg: BACKGROUNDS.some(b => b.id === raw.bg) ? raw.bg : 'midnight',
+      obsMode: raw.obsMode === 'full' ? 'full' : 'lower',
+      sermon: raw.sermon && typeof raw.sermon === 'object' ? {
+        speaker: String(raw.sermon.speaker || '').slice(0, 120),
+        title: String(raw.sermon.title || '').slice(0, 160),
+        text: String(raw.sermon.text || '').slice(0, 120),
+      } : { speaker: '', title: '', text: '' },
+      bibleReadings,
+      announcements,
+      items,
+    },
   };
 }

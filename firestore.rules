@@ -128,11 +128,19 @@ service cloud.firestore {
       }
     }
 
-    // Live stage sync (song, section, scroll, cues): all signed-in view; owner/editor/leader/admin broadcast.
+    // Live stage sync (song, section, scroll, cues): all signed-in view; owner/editor/leader/admin or global booth defaults broadcast.
     match /live/{id} {
+      function isGlobalBooth() {
+        return id in ['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default'];
+      }
       function parent() { return get(/databases/$(db)/documents/setlists/$(id)).data; }
       allow read: if signedIn();
-      allow write: if signedIn() && (parent().ownerId == me() || isAppLeader(me()) || (me() in parent().memberIds && parent().members[me()].role == 'editor'));
+      allow write: if signedIn() && (
+        isGlobalBooth()
+        || isAppLeader(me())
+        || (exists(/databases/$(db)/documents/setlists/$(id))
+            && (parent().ownerId == me() || (me() in parent().memberIds && parent().members[me()].role == 'editor')))
+      );
     }
 
     // Single canonical church worship team ('main') + legacy team docs.

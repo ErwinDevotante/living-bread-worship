@@ -66,11 +66,11 @@ test('findDuplicateSetlists detects matching names and overlapping same-day setl
   assert.equal(groups[0][0]._recommended, true);
 });
 
-test('getChordDirectories returns editable defaults merged with legacy extras and APP_VERSION is 2.0.0', () => {
+test('getChordDirectories returns editable defaults merged with legacy extras and APP_VERSION is 2.1.0', () => {
   const dirs = getChordDirectories({ extraChordSites: 'songselect.ccli.com' });
   assert.ok(dirs.some(d => d.domain === 'ultimate-guitar.com'));
   assert.ok(dirs.some(d => d.domain === 'songselect.ccli.com'));
-  assert.equal(APP_VERSION, '2.0.0');
+  assert.equal(APP_VERSION, '2.1.0');
 });
 
 test('pivotChord handles identical, step, fifth, and distant keys', () => {

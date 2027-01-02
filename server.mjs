@@ -119,9 +119,13 @@ function resolveFirebaseConfig() {
   return '';
 }
 
-if (!existsSync(path.join(DIST, 'index.html'))) {
-  console.log('dist/ not found — running build.mjs...');
-  execFileSync(process.execPath, [path.join(ROOT, 'build.mjs')], { cwd: ROOT, stdio: 'inherit' });
+if (['index.html', 'app.js', 'style.css'].some(f => !existsSync(path.join(DIST, f)))) {
+  console.log('dist/ incomplete — running build.mjs...');
+  execFileSync(process.execPath, [path.join(ROOT, 'build.mjs')], {
+    cwd: ROOT,
+    stdio: 'inherit',
+    env: { ...process.env, SKIP_DOWNLOADS: process.env.SKIP_DOWNLOADS ?? '1' },
+  });
 }
 
 const { default: worker } = await import('./src/worker/index.js');
@@ -495,8 +499,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Do not serve SPA HTML for missing model/ort/listen binary assets.
-    if (/^\/(model|ort|listen)\//.test(pathname)) {
+    // Do not serve SPA HTML for missing model/ort/listen or code/style assets.
+    if (/^\/(model|ort|listen)\//.test(pathname) || /\.(js|mjs|css|wasm|bin|onnx|json|map)$/i.test(pathname)) {
       res.statusCode = 404;
       res.end('Not found');
       return;

@@ -5,7 +5,7 @@ import { db } from './store.js';
 import { fileToChart } from './import.js';
 import { cleanChart, fromCopied, readClipboard } from './paste.js';
 import { Chart } from './song.jsx';
-import { LANGS, addSong, createSong, day, today, useAppRole } from './data.js';
+import { LANGS, addSong, createSong, day, propagateSongToSetlists, today, useAppRole } from './data.js';
 import { buildChordSiteSearch, getChordDirectories } from './qol-utils.js';
 import { canManageRecord, detectTopic, smartTitleCase } from './worship-utils.js';
 import { Art, Choice, Field, Icon, Loading, Modal, Tabs, api, attempt, confirmBox, go, needUser, panel, prefs, store, toast, useDoc, useHistory, useList, user } from './ui.jsx';
@@ -214,6 +214,7 @@ export function AddSong({ onClose }) {
 
 /* ---------- editing ---------- */
 export function SongEdit({ song }) {
+  const u = user.use(), appRole = useAppRole();
   const id = song.id, key = 'livingbread:draft:' + id, leave = () => { localStorage.removeItem(key); go('/songs/' + id, true); };
   return <Editor song={song} draft={key} title="Edit song" onClose={leave} onSave={async d => {
     const rawTitle = d.title.trim() || 'Untitled';
@@ -221,8 +222,10 @@ export function SongEdit({ song }) {
     const tags = [...new Set(String(d.tags || '').split(',').map(t => t.trim()).filter(Boolean))].slice(0, 12);
     const genre = (d.genre || '').trim();
     const topic = detectTopic({ title: f.title, tags, genre, chart: f.chart });
-    await db.update('songs/' + id, { ...f, genre, language: d.language || '', tags, topic, public: true, updatedAt: Date.now() });
-    if (f.title !== rawTitle) toast(`Song saved · Titled "${f.title}"`, false, attempt(() => db.update('songs/' + id, { title: rawTitle, updatedAt: Date.now() })), 'Keep as typed');
+    const nextSong = { ...song, ...f, genre, language: d.language || '', tags, topic, public: true, updatedAt: Date.now() };
+    await db.update('songs/' + id, { ...f, genre, language: d.language || '', tags, topic, public: true, updatedAt: nextSong.updatedAt });
+    await propagateSongToSetlists(nextSong, {}, u, appRole).catch(() => {});
+    if (f.title !== rawTitle) toast(`Song saved · Titled "${f.title}"`, false, attempt(async () => { await db.update('songs/' + id, { title: rawTitle, updatedAt: Date.now() }); await propagateSongToSetlists({ ...nextSong, title: rawTitle }, {}, u, appRole).catch(() => {}); }), 'Keep as typed');
     else toast('Song saved');
     leave();
   }} />;
@@ -239,8 +242,12 @@ export function EditItem({ set, item, onClose }) {
     const rawTitle = (d.title || '').trim() || 'Untitled';
     const f = fields(d), now = await db.get('setlists/' + set.id);
     await putItems(now, now.items.map(x => (x.id === item.id ? { ...x, ...f } : x)), `edited ${f.title}`);
-    if (own && both) await db.update('songs/' + song.id, { ...f, topic: detectTopic({ title: f.title, tags: song.tags || [], genre: song.genre || '', chart: f.chart }), updatedAt: Date.now() });
-    if (f.title !== rawTitle) toast(`Saved · Titled "${f.title}"`, false, attempt(async () => { const cur = await db.get('setlists/' + set.id); await putItems(cur, cur.items.map(x => (x.id === item.id ? { ...x, title: rawTitle } : x)), `renamed ${rawTitle}`); if (own && both) await db.update('songs/' + song.id, { title: rawTitle, updatedAt: Date.now() }); }), 'Keep as typed');
+    if (own && both) {
+      const topic = detectTopic({ title: f.title, tags: song.tags || [], genre: song.genre || '', chart: f.chart });
+      await db.update('songs/' + song.id, { ...f, topic, updatedAt: Date.now() });
+      await propagateSongToSetlists({ ...song, ...f, topic }, {}, u, appRole).catch(() => {});
+    }
+    if (f.title !== rawTitle) toast(`Saved · Titled "${f.title}"`, false, attempt(async () => { const cur = await db.get('setlists/' + set.id); await putItems(cur, cur.items.map(x => (x.id === item.id ? { ...x, title: rawTitle } : x)), `renamed ${rawTitle}`); if (own && both) { await db.update('songs/' + song.id, { title: rawTitle, updatedAt: Date.now() }); await propagateSongToSetlists({ ...song, ...f, title: rawTitle }, {}, u, appRole).catch(() => {}); } }), 'Keep as typed');
     else toast('Saved');
     onClose();
   }} />;
