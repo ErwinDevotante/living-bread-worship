@@ -1,5 +1,5 @@
 // Rich first-run examples for local/offline mode showcasing topic icons, year date badges,
-// single Living Bread Worship Team hub, role emojis, away conflicts, and rich team chat.
+// single JLBC Worship Team hub, role emojis, and rich team chat.
 import { db } from './store.js';
 import { DEMO_DURATION } from './audio/demo.js';
 import { TEAM_ID, TEAM_NAME, detectTopic } from './worship-utils.js';
@@ -153,22 +153,22 @@ export async function seed() {
     }
   }
 
-  // Directory members with diverse role emojis and one away date matching the upcoming setlist
+  // Directory members with diverse role emojis
   const members = [
-    { uid: 'local', name: 'You', role: 'vocals', role2: 'acoustic', appRole: 'super_admin', awayDates: [] },
-    { uid: 'm-hannah', name: 'Hannah Reyes', role: 'vocals', role2: '', appRole: 'leader', awayDates: [] },
-    { uid: 'm-joshua', name: 'Joshua Santos', role: 'keys', role2: '', appRole: 'member', awayDates: [] },
-    { uid: 'm-caleb', name: 'Caleb Mendoza', role: 'drums', role2: '', appRole: 'member', awayDates: ['2027-01-03'] },
-    { uid: 'm-ruth', name: 'Ruth Villanueva', role: 'bass', role2: '', appRole: 'member', awayDates: [] },
-    { uid: 'm-david', name: 'David Cruz', role: 'electric', role2: '', appRole: 'member', awayDates: [] },
-    { uid: 'm-grace', name: 'Grace Bautista', role: 'sound', role2: 'lyrics', appRole: 'member', awayDates: [] },
+    { uid: 'local', name: 'You', role: 'vocals', role2: 'acoustic', appRole: 'super_admin' },
+    { uid: 'm-hannah', name: 'Hannah Reyes', role: 'vocals', role2: '', appRole: 'leader' },
+    { uid: 'm-joshua', name: 'Joshua Santos', role: 'keys', role2: '', appRole: 'member' },
+    { uid: 'm-caleb', name: 'Caleb Mendoza', role: 'drums', role2: '', appRole: 'member' },
+    { uid: 'm-ruth', name: 'Ruth Villanueva', role: 'bass', role2: '', appRole: 'member' },
+    { uid: 'm-david', name: 'David Cruz', role: 'electric', role2: '', appRole: 'member' },
+    { uid: 'm-grace', name: 'Grace Bautista', role: 'sound', role2: 'lyrics', appRole: 'member' },
   ];
   for (const m of members) {
     await db.set(`directory/${m.uid}`, { ...m, updatedAt: now }, { merge: true });
   }
-  await db.set('users/local/profile/main', { name: 'You', role: 'vocals', role2: 'acoustic', awayDates: [] }, { merge: true });
+  await db.set('users/local/profile/main', { name: 'You', role: 'vocals', role2: 'acoustic' }, { merge: true });
 
-  // Single canonical Living Bread Worship Team
+  // Single canonical JLBC Worship Team
   const memberIds = members.map(m => m.uid);
   const memberMap = Object.fromEntries(members.map(m => [m.uid, {
     name: m.name,
@@ -267,7 +267,7 @@ export async function seed() {
       id: 'm3',
       uid: 'm-caleb',
       name: 'Caleb Mendoza',
-      text: 'Heads up @Hannah — I am out of town on Jan 3 for family travel, already updated my away dates in Preferences.',
+      text: 'Heads up @Hannah — I might arrive 10 minutes late to Saturday soundcheck because of family travel.',
       replyTo: { id: 'm1', name: 'Hannah Reyes', text: 'Reminder @all: Saturday rehearsal starts at 4:00 PM sharp for Communion Sunday.' },
       reactions: { '❤️': ['m-hannah', 'local'] },
       at: now - 3600e3 * 10,

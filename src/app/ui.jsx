@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
-import { auth, db, net } from './store.js';
+import { auth, db, lastSynced, net } from './store.js';
 import { TOPIC_MAP, detectTopic, roleEmoji, roleLabel, setlistThumbSvg, topicInnerSvg } from './worship-utils.js';
 
 /* ---------- routing ---------- */
@@ -17,7 +17,7 @@ export function store(initial) {
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
 const isPhone = matchMedia('(max-width: 760px)').matches;
-const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, showMemo: false, showVoiceMemo: false, extraChordSites: '', chordDirectories: null };
+const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, showMemo: false, showVoiceMemo: false, notificationsEnabled: false, extraChordSites: '', chordDirectories: null };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() {
@@ -28,6 +28,7 @@ export function applyTheme() {
 }
 
 export function useNet() { const [v, set] = useState(net.get()); useEffect(() => { set(net.get()); return net.on(set); }, []); return v; }
+export function useLastSynced() { const [v, set] = useState(lastSynced.get()); useEffect(() => { set(lastSynced.get()); return lastSynced.on(set); }, []); return v; }
 
 /* ---------- shared collection cache & error banner (Spark Free optimization) ---------- */
 export const listError = store('');
@@ -144,6 +145,12 @@ const P = {
   edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', click: 'M8 3h8l3 18H5zM12 15l5-9', mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4', start: 'M6 5v14M19 5l-10 7 10 7z', users: 'M9 5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM3 20c0-4 3-6 6-6s6 2 6 6M16 6a3 3 0 010 6M17 14c2.5.5 4 2.5 4 6', link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', home: 'M3 11l9-7 9 7M6 9v11h12V9', music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', more: 'M5 12h.01M12 12h.01M19 12h.01', view: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', saved: 'M7 19a5 5 0 01-.5-10A6 6 0 0118 8.500a4.5 4.5 0 01-.5 10.500zM9 13.500l2.3 2.3 4-4.3', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', tv: 'M3 5h18v12H3zM8 21h8M12 17v4', pad: 'M3 9c3-4 6 4 9 0s6 4 9 0M3 15c3-4 6 4 9 0s6 4 9 0', chart: 'M4 20h16M6 20v-7M11 20V6M16 20V10', order: 'M4 6h10M4 12h10M4 18h6M18 5v13M15 15l3 3 3-3', book: 'M12 6c-2-2-5-2-8-1.500v14c3-.5 6-.5 8 1.5 2-2 5-2 8-1.500v-14C17 4 14 4 12 6zM12 6v14', check: 'M5 12.500l4.5 4.500L19 7.5', bolt: 'M13 3L5 14h6l-1 7 8-11h-6z', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 110 6 3 3 0 010-6z', minus: 'M5 12h14', file: 'M6 3h8l5 5v13H6zM14 3v5h5', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.800zM19 16v5M16.5 18.500h5', tune: 'M8 3v7a4 4 0 008 0V3M12 14v7M4 7h2M18 7h2', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4', copy: 'M8 8h12v12H8zM16 8V4H4v12h4', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', gear: 'M10.1 5.3L10.3 2.1L13.7 2.1L13.9 5.3L15.5 5.9L17.8 3.8L20.2 6.2L18.1 8.5L18.7 10.1L21.9 10.3L21.9 13.7L18.7 13.9L18.1 15.5L20.2 17.8L17.8 20.2L15.5 18.1L13.9 18.7L13.7 21.9L10.3 21.9L10.1 18.7L8.5 18.1L6.2 20.2L3.8 17.8L5.9 15.5L5.3 13.9L2.1 13.7L2.1 10.3L5.3 10.1L5.9 8.5L3.8 6.2L6.2 3.8L8.5 5.9zM12 9a3 3 0 110 6 3 3 0 010-6z', mixer: 'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M4 12h4M10 16h4M16 8h4', live: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', camera: 'M3 7h12v10H3zM15 11l6-3v8l-6-3z',
   megaphone: 'M3 11v2a1 1 0 001 1h2l5 4v-12l-5 4H4a1 1 0 00-1 1zM14 9a4 4 0 010 6M17 6a8 8 0 010 12',
   activity: 'M3 12h4l3-7 4 14 3-7h4',
+  bell: 'M6 16v-5a6 6 0 1112 0v5l2 2H4l2-2zM10 20a2 2 0 004 0',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3',
+  unlock: 'M6 11h12v9H6zM8 11V8a4 4 0 017.5-2',
+  refresh: 'M4 12a8 8 0 0113.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.6L4 15.5M4 20v-4.5h4.5',
+  reply: 'M9 14L4 9l5-5M4 9h10a6 6 0 016 6v3',
 };
 export const Icon = ({ n, fill }) => <svg viewBox="0 0 24 24" width="20" height="20" fill={fill || (['play', 'pause'].includes(n) ? 'currentColor' : 'none')} stroke="currentColor" stroke-width={['more', 'drag'].includes(n) ? 3.4 : 2} stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d={P[n]} /></svg>;
 export const IconBtn = ({ n, label, fill, class: c = '', ...p }) => <button type="button" class={'icon ' + c} aria-label={label} title={label} {...p}><Icon n={n} fill={fill} /></button>;
@@ -226,11 +233,11 @@ export const SetCover = ({ set }) => {
   return <svg class="art topic-art set-thumb" viewBox="0 0 48 48" role="img" aria-label={th.label} title={th.label} dangerouslySetInnerHTML={{ __html: th.inner }} />;
 };
 export const SetDateBadge = ({ set, dp }) => {
-  const th = setlistThumbSvg(set || {});
+  const { primary, secondary } = setlistThumbSvg(set || {});
+  const c1 = (TOPIC_MAP[primary]?.palette || TOPIC_MAP.song.palette)[0];
+  const c2 = (TOPIC_MAP[secondary]?.palette || TOPIC_MAP.heart.palette)[0];
   return (
-    <span class="date date-year has-art" aria-hidden="true">
-      <svg class="date-bg-svg" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid slice" dangerouslySetInnerHTML={{ __html: th.inner }} />
-      <span class="date-scrim" />
+    <span class="date date-year has-art" aria-hidden="true" style={{ '--db1': c1, '--db2': c2 }}>
       <span class="date-fg">
         {dp ? <><small class="d-mon">{dp.month}</small><b>{dp.day}</b><small class="d-yr">{dp.year}</small></> : <Icon n="list" />}
       </span>

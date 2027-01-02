@@ -39,11 +39,13 @@ export async function refreshPins() {
 }
 // A setlist from the server, or the copy on this device when the server can't be reached.
 export function useSet(id) {
-  const now = useDoc('setlists/' + id), p = pins.use()[id], on = useNet(), u = user.use(), [late, setLate] = useState(false);
-  useEffect(() => { setLate(false); const t = setTimeout(() => setLate(true), 2500); return () => clearTimeout(t); }, [id]);
-  const inside = !!u && !!(now || p?.set), tracks = useDoc(inside ? `setlists/${id}/private/tracks` : null), roster = useDoc(inside ? `setlists/${id}/private/roster` : null);
-  const copy = !now && p && (now === null ? !on : !on || late);
-  useEffect(() => { if (!now || !p || !on || tracks === undefined || !stale(p, now, tracks)) return; const t = setTimeout(() => pin(id, p.sound).catch(console.warn), 4000); return () => clearTimeout(t); }, [now?.updatedAt, tracks, on, p?.at]);
+  const safeId = id || null;
+  const now = useDoc(safeId ? 'setlists/' + safeId : null), p = pins.use()[safeId], on = useNet(), u = user.use(), [late, setLate] = useState(false);
+  useEffect(() => { setLate(false); const t = setTimeout(() => setLate(true), 2500); return () => clearTimeout(t); }, [safeId]);
+  const inside = !!safeId && !!u && !!(now || p?.set), tracks = useDoc(inside ? `setlists/${safeId}/private/tracks` : null), roster = useDoc(inside ? `setlists/${safeId}/private/roster` : null);
+  const copy = !!safeId && !now && p && (now === null ? !on : !on || late);
+  useEffect(() => { if (!safeId || !now || !p || !on || tracks === undefined || !stale(p, now, tracks)) return; const t = setTimeout(() => pin(safeId, p.sound).catch(console.warn), 4000); return () => clearTimeout(t); }, [safeId, now?.updatedAt, tracks, on, p?.at]);
+  if (!safeId) return { set: null, tracks: null, roster: null, copy: false };
   return { set: now || (copy ? p.set : now), tracks: tracks || p?.tracks || tracks, roster: roster || (on ? roster : p?.roster), copy: !!copy };
 }
 export function useSets() {

@@ -5,6 +5,15 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [2.2.0] - 2027-01-02
+### Added & Fixed
+- **Offline Banner Fix & Sync Indicator**: Debounced empty cached snapshot offline checks in `store-firebase.js` so route transitions never flash `"You're offline"`, and added a subtle Home `"Last synced"` indicator with tap/pull-to-refresh.
+- **Team Hub Rename, Cleanup & Preferences**: Renamed team hub to **JLBC Worship Team**, removed Invite from `/team` header, removed availability/away dates across the app, merged church role selectors into the Name form in Preferences, and organized action buttons into clean 2-column grids.
+- **Team Chat Overhaul & Pinned Sunday Notes**: Added a **This Sunday** pinned notes card (`rehearsalTime`, `dressCode`, `keyNotes`, editable by Leaders & Super Admins), enforced a **15-minute edit window** in both UI and `firestore.rules`, and improved right/left bubble alignment and safe-area mobile composer padding.
+- **Notifications, Shell & Mobile Header**: Added opt-in in-app/Web Notifications for new setlists, team messages, and `@mentions` with `notificationclick` routing in `sw.js`; fixed the phone top-right header gap via `.top-acts`; tightened footer spacing above `"Made by Tulpho🤖"`; and turned the bottom-middle `+` button into a **Song / Setlist** chooser.
+- **Stage View, Songs & Setlists QoL**: Added duration-calibrated auto-scroll with `– / +` speed buttons and pause-on-touch, seamless medley links with pivot chord banner, quick `Lyrics / Chords / 1–4–5` view presets, Bluetooth foot-pedal keys (`PageUp/PageDown/ArrowLeft/ArrowRight/Enter`), `Team: X (Orig: Y)` key badge, phone Stage Mode lock, `Tagalog/English/Taglish` + missing-chart quick filters, Bulk Edit mode, Split Medley linker (credited in `sung` & `RestedReport`), `Rested` tab in `PickSongs`, and drag-to-reorder Undo toast.
+- **Changelog Sync**: Restored the missing `v2.0.0` entry in the in-app Changelog (`src/app/qol-utils.js`) so versions run sequentially (`2.2.0`, `2.1.0`, `2.0.0`, `1.9.0`...).
+
 ## [2.1.0] - 2027-01-02
 ### Added & Fixed
 - **Global Tech Booth Homepage & Sync**: Added global Tech Booth homepage (`/booth`) with route modes (`global-free`, `countdown-default`, `bible-default`, `announce-default`, `pdf-default`), updated Firestore `live/{id}` rules, fixed missing icons/CSS classes, and gated local SSE relay requests behind active companion discovery.

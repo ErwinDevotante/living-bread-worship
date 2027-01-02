@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Icon, MemberName, Modal, Tabs, attempt, confirmBox, files as disk, go, share, toast, useDoc, useList, useNet, user } from './ui.jsx';
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
-import { createSetlist, day, propagateSongToSetlists, syncDirectory, today, useAppRole, useDirectory } from './data.js';
+import { createSetlist, day, propagateSongToSetlists, today, useAppRole, useDirectory } from './data.js';
 import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicateSetlists, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
 import { canManageRecord, roleEmoji, smartTitleCase } from './worship-utils.js';
 
@@ -291,35 +291,6 @@ export function TemplatePicker({ onClose }) {
         </button>
       ))}
     </div>
-  </Modal>;
-}
-
-export function AvailabilityPanel({ onClose }) {
-  const u = user.use();
-  const path = u ? `users/${u.uid}/profile/main` : null;
-  const prof = useDoc(path);
-  const [date, setDate] = useState(today());
-  const away = Array.isArray(prof?.awayDates) ? prof.awayDates : [];
-  const add = attempt(async () => {
-    if (!path || !date || away.includes(date)) return;
-    const next = [...away, date].sort();
-    await db.set(path, { ...(prof || {}), awayDates: next }, { merge: true });
-    await syncDirectory(u, { awayDates: next });
-    toast(`Marked unavailable: ${date}`);
-  });
-  const del = attempt(async d => {
-    if (!path) return;
-    const next = away.filter(x => x !== d);
-    await db.set(path, { ...(prof || {}), awayDates: next }, { merge: true });
-    await syncDirectory(u, { awayDates: next });
-  });
-  return <Modal title="Can't serve dates" onClose={onClose}>
-    <p class="quiet">Mark dates you're away so leaders know before scheduling.</p>
-    <div class="row">
-      <input type="date" value={date} onInput={e => setDate(e.target.value)} />
-      <button class="main" onClick={add}>Add date</button>
-    </div>
-    {away.length ? <ul class="list">{away.map(d => <li key={d} class="item"><b>{day(d)}</b><button class="plain" onClick={() => del(d)}><Icon n="x" /></button></li>)}</ul> : <p class="quiet">No unavailable dates marked.</p>}
   </Modal>;
 }
 

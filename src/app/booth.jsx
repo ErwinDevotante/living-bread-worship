@@ -110,12 +110,15 @@ function formatElapsed(sec) {
   return sec < 0 ? `-${base}` : base;
 }
 
+const VIRTUAL_BOOTH_IDS = new Set(['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default']);
+
 export function BoothPage({ id }) {
   const u = user.use();
+  const realId = id && !VIRTUAL_BOOTH_IDS.has(id) ? id : '';
   const setlists = useList('setlists', u ? { limit: 300 } : null);
-  const { set } = useSet(id);
+  const { set } = useSet(realId);
   const allSongs = useList('songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
-  const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
+  const cloudLive = useDoc(!isLocal && u && id ? `live/${id}` : null);
 
   if (!id) {
     return (

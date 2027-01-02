@@ -4,7 +4,7 @@ import { readListOnce, useDoc, useList, user } from './ui.jsx';
 import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
 import { reconcileSetlistItems } from './qol-utils.js';
 
-export const LANGS = ['English', 'Tagalog', 'Spanish', 'Portuguese', 'French', 'Korean', 'Indonesian', 'Other'];
+export const LANGS = ['English', 'Tagalog', 'Taglish', 'Spanish', 'Portuguese', 'French', 'Korean', 'Indonesian', 'Other'];
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const newest = l => [...l].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 
@@ -16,7 +16,6 @@ export async function syncDirectory(u, patch = {}) {
     ...(patch.role !== undefined ? { role: patch.role || '' } : {}),
     ...(patch.role2 !== undefined ? { role2: patch.role2 || '' } : {}),
     ...(patch.appRole !== undefined ? { appRole: patch.appRole || 'member' } : {}),
-    ...(patch.awayDates !== undefined ? { awayDates: Array.isArray(patch.awayDates) ? patch.awayDates : [] } : {}),
     updatedAt: Date.now(),
   };
   await db.set(`directory/${u.uid}`, clean, { merge: true }).catch(() => {});
@@ -39,8 +38,10 @@ export async function ensureMainTeam(u) {
   }
   const myName = u.name || 'Team Member';
   const curMember = existing.members?.[u.uid];
-  if (!existing.memberIds?.includes(u.uid) || !curMember || (u.name && curMember.name !== u.name)) {
+  const renameTeam = existing.name === 'Living Bread Worship Team' && existing.ownerId === u.uid;
+  if (renameTeam || !existing.memberIds?.includes(u.uid) || !curMember || (u.name && curMember.name !== u.name)) {
     await db.update(`teams/${TEAM_ID}`, {
+      ...(renameTeam ? { name: TEAM_NAME } : {}),
       memberIds: union(u.uid),
       ['members.' + u.uid]: { name: curMember?.name && !u.name ? curMember.name : myName, role: curMember?.role || 'member' },
       updatedAt: now,
@@ -100,7 +101,10 @@ export async function createSong(data) {
   });
 }
 
-export const toItem = s => ({ id: newId(), songId: s.id, title: s.title, artist: s.artist || '', key: s.key || M.guessKey(M.parseChart(s.chart)) || '', bpm: s.bpm || null, beats: s.beats || 4, capo: s.capo || 0, duration: s.duration || 0, chart: s.chart || '', youtube: s.youtube || '', artwork: s.artwork || '', topic: s.topic || detectTopic(s), note: '', leads: '' });
+export const toItem = s => {
+  const key = s.key || M.guessKey(M.parseChart(s.chart)) || '';
+  return { id: newId(), songId: s.id, title: s.title, artist: s.artist || '', key, origKey: key, bpm: s.bpm || null, beats: s.beats || 4, capo: s.capo || 0, duration: s.duration || 0, chart: s.chart || '', youtube: s.youtube || '', artwork: s.artwork || '', topic: s.topic || detectTopic(s), note: '', leads: '', medleyNext: false, ...(Array.isArray(s.medleyIds) && s.medleyIds.length ? { medleyIds: s.medleyIds } : {}) };
+};
 export const log = (id, what) => { const u = user.get(); return db.add(`setlists/${id}/logs`, { uid: u.uid, name: u.name, what, at: Date.now() }); };
 export async function putItems(set, items, what) { await db.update('setlists/' + set.id, { items, updatedAt: Date.now() }); await log(set.id, what); }
 export async function addSong(set, song, track) {

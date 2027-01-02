@@ -2,7 +2,7 @@
 // Zero DOM or Preact dependencies so everything can be unit-tested directly in Node.
 
 export const TEAM_ID = 'main';
-export const TEAM_NAME = 'Living Bread Worship Team';
+export const TEAM_NAME = 'JLBC Worship Team';
 
 export const CHAT_REACTIONS = ['🙏', '❤️', '👍', '🙌', '🔥', '🎵'];
 

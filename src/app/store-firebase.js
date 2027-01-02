@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import * as A from 'firebase/auth';
 import * as F from 'firebase/firestore';
-import { net } from './store.js';
+import { lastSynced, net } from './store.js';
 
 export async function create(config) {
   const app = initializeApp(config);
@@ -29,10 +29,43 @@ export async function create(config) {
   // Offline writes are stored right away and sent later, so don't make the interface wait for the network.
   // On weak Wi-Fi the answer can take minutes, so after a moment the app carries on. If the server refuses later, it says so.
   const write = p => { let waiting = true; p.catch(e => { console.error(e); if (!waiting) dispatchEvent(new CustomEvent('livingbread:refused', { detail: e })); }); return Promise.race([p, new Promise(ok => setTimeout(ok, navigator.onLine && net.get() ? 2500 : 60))]).finally(() => { waiting = false; }); };
-  const reach = (s, empty) => { if (!s.metadata.fromCache) net.set(true); else if (empty && net.get()) { net.set(false); probe(); } };
-  // Waits quietly for the first answer that comes from the server itself, then clears the offline notice.
+  let offTimer = null;
+  const reach = (s, empty) => {
+    if (!s.metadata.fromCache) {
+      clearTimeout(offTimer); offTimer = null;
+      lastSynced.set(Date.now());
+      net.set(true);
+      return;
+    }
+    if (!navigator.onLine) {
+      clearTimeout(offTimer); offTimer = null;
+      net.set(false);
+      return;
+    }
+    // Navigation can briefly emit empty local-cache snapshots before the server answers.
+    if (empty && net.get() && !offTimer) {
+      offTimer = setTimeout(() => {
+        offTimer = null;
+        if (!navigator.onLine) net.set(false);
+        else probe();
+      }, 1500);
+    }
+  };
+  // Waits quietly for the first answer that comes from the server itself, then confirms reachability.
   let probing = null;
-  const probe = () => { probing?.(); const u = au.currentUser, seen = s => { if (!s.metadata.fromCache) { probing?.(); probing = null; net.set(true); } }, quiet = () => { probing = null; }; probing = F.onSnapshot(u ? ref(`users/${u.uid}/device/check`) : F.query(F.collection(fs, 'songs'), F.where('public', '==', true), F.limit(1)), { includeMetadataChanges: true }, seen, quiet); };
+  const probe = () => {
+    probing?.();
+    const u = au.currentUser;
+    const seen = s => {
+      if (!s.metadata.fromCache) {
+        probing?.(); probing = null;
+        lastSynced.set(Date.now());
+        net.set(true);
+      }
+    };
+    const quiet = () => { probing = null; if (!navigator.onLine) net.set(false); };
+    probing = F.onSnapshot(u ? ref(`users/${u.uid}/device/check`) : F.query(F.collection(fs, 'songs'), F.where('public', '==', true), F.limit(1)), { includeMetadataChanges: true }, seen, quiet);
+  };
   return {
     get: async p => out(await F.getDoc(ref(p))),
     set: (p, d, o) => write(o ? F.setDoc(ref(p), d, o) : F.setDoc(ref(p), d)),

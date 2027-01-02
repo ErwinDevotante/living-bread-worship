@@ -13,7 +13,11 @@ import {
   generateMinimalThumb,
   findDuplicateSetlists,
   getChordDirectories,
+  canEditChatMessage,
+  splitMedleyParts,
+  CHAT_EDIT_WINDOW_MS,
   APP_VERSION,
+  APP_CHANGELOG,
 } from '../src/app/qol-utils.js';
 
 test('formatSetlistChat includes title, date, songs, roster, and link', () => {
@@ -66,11 +70,12 @@ test('findDuplicateSetlists detects matching names and overlapping same-day setl
   assert.equal(groups[0][0]._recommended, true);
 });
 
-test('getChordDirectories returns editable defaults merged with legacy extras and APP_VERSION is 2.1.0', () => {
+test('getChordDirectories returns editable defaults merged with legacy extras and APP_VERSION is 2.2.0', () => {
   const dirs = getChordDirectories({ extraChordSites: 'songselect.ccli.com' });
   assert.ok(dirs.some(d => d.domain === 'ultimate-guitar.com'));
   assert.ok(dirs.some(d => d.domain === 'songselect.ccli.com'));
-  assert.equal(APP_VERSION, '2.1.0');
+  assert.equal(APP_VERSION, '2.2.0');
+  assert.deepEqual(APP_CHANGELOG.slice(0, 4).map(x => x[0]), ['v2.2.0', 'v2.1.0', 'v2.0.0', 'v1.9.0']);
 });
 
 test('pivotChord handles identical, step, fifth, and distant keys', () => {
@@ -141,4 +146,31 @@ test('generateMinimalThumb returns an inline topic-matched SVG data URI', () => 
   const url = generateMinimalThumb('At the Cross');
   assert.match(url, /^data:image\/svg\+xml;utf8,/);
   assert.match(decodeURIComponent(url), /<rect width="48" height="48"/);
+});
+
+test('canEditChatMessage enforces 15-minute window and author ownership', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(canEditChatMessage({ uid: 'u1', at: now - 1000 }, 'u1', now), true);
+  assert.equal(canEditChatMessage({ uid: 'u1', at: now - CHAT_EDIT_WINDOW_MS }, 'u1', now), true);
+  assert.equal(canEditChatMessage({ uid: 'u1', at: now - CHAT_EDIT_WINDOW_MS - 1 }, 'u1', now), false);
+  assert.equal(canEditChatMessage({ uid: 'u2', at: now - 1000 }, 'u1', now), false);
+  assert.equal(canEditChatMessage({ uid: 'u1', kind: 'poll', at: now - 1000 }, 'u1', now), false);
+});
+
+test('splitMedleyParts detects slash, pipe, and plus medleys and restedSongs credits medleyIds', () => {
+  assert.deepEqual(splitMedleyParts('Way Maker / Goodness of God (Live)'), ['Way Maker', 'Goodness of God']);
+  assert.deepEqual(splitMedleyParts('Blessed Be + Shout to the Lord'), ['Blessed Be', 'Shout to the Lord']);
+  assert.deepEqual(splitMedleyParts('Amazing Grace'), []);
+  const songs = [
+    { id: 'medley', title: 'Way Maker / Goodness', medleyIds: ['s1'] },
+    { id: 's1', title: 'Way Maker' },
+    { id: 's2', title: 'Unscheduled Song' },
+  ];
+  const sets = [{ date: '2026-12-20', items: [{ songId: 'medley' }] }];
+  const res = restedSongs(songs, sets, 90, '2027-01-01');
+  assert.deepEqual(res.map(r => r.song.id), ['s2']);
+});
+
+test('validatePrefsBackup keeps notificationsEnabled', () => {
+  assert.deepEqual(validatePrefsBackup({ notificationsEnabled: true, foo: 'bar' }), { notificationsEnabled: true });
 });

@@ -6,7 +6,7 @@ import { SplitPage } from './track.jsx';
 import { StoragePage } from './storage.jsx';
 import { ProfileSetup, profileModal } from './onboarding.jsx';
 import { OtherDevicesPrompt, SessionWatcher } from './sessions.jsx';
-import { useNet, Confirm, Icon, IconBtn, Link, Loading, Toasts, api, applyTheme, config, go, listError, panel, prefs, store, toast, useDoc, usePath, user } from './ui.jsx';
+import { useNet, Confirm, Icon, IconBtn, Link, Loading, Modal, Toasts, api, applyTheme, config, go, listError, panel, prefs, store, toast, useDoc, useList, usePath, user } from './ui.jsx';
 import { connectMidi } from './midi.js';
 import { AddSong, adding, openAdd, resumeAdd } from './add.jsx';
 import { Tools } from './tools.jsx';
@@ -15,6 +15,7 @@ import { BoothPage } from './booth.jsx';
 import { ObsPage, ProjectorPage, RemotePage } from './booth-display.jsx';
 import { ChangelogModal } from './qol.jsx';
 import { APP_VERSION } from './qol-utils.js';
+import { TEAM_ID, extractMentions } from './worship-utils.js';
 import { openPins, refreshPins } from './pins.js';
 import { ensureMainTeam, syncDirectory } from './data.js';
 
@@ -36,10 +37,54 @@ function Status() {
   if (dbErr) return <div class="notice warn" role="alert"><p>{dbErr}</p><IconBtn n="x" label="Dismiss" onClick={() => listError.set('')} /></div>;
   return f && <div class="notice" role="status"><p>A new version is ready.</p><button onClick={() => location.reload()}>Update now</button></div>;
 }
+function pushNotify(title, body, url = '/') {
+  toast(`${title}: ${body}`);
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const opts = { body, icon: '/icon-192.png', badge: '/favicon.png', data: { url }, tag: `${url}:${title}` };
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.ready.then(reg => reg.showNotification(title, opts)).catch(() => { try { new Notification(title, opts); } catch {} });
+  } else {
+    try { new Notification(title, opts); } catch {}
+  }
+}
+function NotificationWatcher() {
+  const u = user.use(), p = prefs.use(), enabled = Boolean(u && p.notificationsEnabled);
+  const msgs = useList(enabled ? `teams/${TEAM_ID}/messages` : null, { order: ['at', 'desc'], limit: 20 });
+  const sets = useList(enabled ? 'setlists' : null, { limit: 50 });
+  useEffect(() => {
+    if (!enabled || !Array.isArray(msgs) || !msgs.length) return;
+    const key = `livingbread:notif:msgAt:${u.uid}`;
+    const saved = Number(localStorage.getItem(key) || 0);
+    const newest = msgs[0]?.at || 0;
+    if (!saved) { localStorage.setItem(key, String(newest)); return; }
+    const freshMsgs = msgs.filter(m => m.at > saved && m.uid !== u.uid);
+    if (!freshMsgs.length) return;
+    localStorage.setItem(key, String(Math.max(saved, newest)));
+    const myName = (u.name || '').toLowerCase();
+    const hit = freshMsgs[0];
+    const mentions = extractMentions(hit.text || '');
+    const isMention = mentions.some(x => x === 'all' || x === 'team' || (myName && (x === myName || myName.startsWith(x))));
+    const preview = String(hit.text || hit.poll?.question || hit.card?.title || 'Sent a message').slice(0, 90);
+    pushNotify(isMention ? `${hit.name} mentioned you` : `${hit.name} in Team Chat`, preview, '/team');
+  }, [enabled, msgs?.[0]?.id, msgs?.[0]?.at]);
+  useEffect(() => {
+    if (!enabled || !Array.isArray(sets) || !sets.length) return;
+    const key = `livingbread:notif:setAt:${u.uid}`;
+    const saved = Number(localStorage.getItem(key) || 0);
+    const newest = Math.max(...sets.map(s => Number(s.createdAt || 0)), 0);
+    if (!saved) { if (newest) localStorage.setItem(key, String(newest)); return; }
+    const added = sets.filter(s => Number(s.createdAt || 0) > saved && s.ownerId !== u.uid);
+    if (!added.length) return;
+    localStorage.setItem(key, String(Math.max(saved, newest)));
+    const s = added[0];
+    pushNotify('New setlist posted', `${s.title}${s.date ? ` (${s.date})` : ''}`, `/setlists/${s.id}`);
+  }, [enabled, sets?.length]);
+  return null;
+}
 function App() {
   const path = usePath(), u = user.use(), show = notice.use(), win = panel.use(), unread = P.useUnread(), setHere = P.here.use(), shut = () => panel.set(null);
   const profile = useDoc(u ? `users/${u.uid}/profile/main` : null), editProf = profileModal.use();
-  const [onboardDismiss, setOnboardDismiss] = useState(false);
+  const [onboardDismiss, setOnboardDismiss] = useState(false), [addChoice, setAddChoice] = useState(false), [makingSet, setMakingSet] = useState(false);
   const needOnboard = u && profile !== undefined && !profile?.role && !onboardDismiss && !localStorage.getItem('livingbread:onboarded:' + u.uid);
   let parts; try { parts = path.split('/').slice(1).map(decodeURIComponent); } catch { parts = ['?']; }
   const [a, b, c, d] = parts, focus = (a === 'songs' && !!b) || a === 'perform' || a === 'split'; // give the music the whole screen on phones
@@ -92,15 +137,22 @@ function App() {
   }
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
-      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
-      {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <Link class="avatar" to="/booth" aria-label="Tech Booth" title="Tech Booth Console"><Icon n="tv" /></Link>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
+      <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add song or setlist" onClick={() => setAddChoice(true)}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
+      <div class="top-acts">{u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <Link class="avatar" to="/booth" aria-label="Tech Booth" title="Tech Booth Console"><Icon n="tv" /></Link>}{u && <button class="avatar" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></div></header>
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>
-    {!focus && <footer class="tulpho-banner" aria-label="Credit"><span>made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button><span aria-hidden="true">·</span><span>v{APP_VERSION}</span></footer>}
+    {!focus && <footer class="tulpho-banner" aria-label="Credit"><span>Made by Tulpho🤖</span><span aria-hidden="true">·</span><button class="plain credit-btn" onClick={() => panel.set('changelog')}>Changelog</button><span aria-hidden="true">·</span><span>v{APP_VERSION}</span></footer>}
     {win === 'signin' && !u && <P.SignIn onClose={shut} />}{win === 'settings' && <P.Settings onClose={shut} />}{win === 'add' && u && <AddSong key={adding.get()?.setId || 'add'} onClose={shut} />}{win === 'find' && u && <Finder onClose={shut} onAdd={q => openAdd({ q })} />}{win === 'tools' && <Tools onClose={shut} />}{win === 'midi' && <P.MidiPage onClose={shut} />}{win === 'changelog' && <ChangelogModal onClose={shut} />}
+    {addChoice && <Modal title="What would you like to add?" onClose={() => setAddChoice(false)}>
+      <div class="add-chooser">
+        <button class="add-choice-btn" onClick={() => { setAddChoice(false); openAdd(setHere ? { setId: setHere } : {}); }}><Icon n="music" /><span><b>Add a Song</b><small>Search chord directories, paste a chart, or import PDF</small></span></button>
+        <button class="add-choice-btn" onClick={() => { setAddChoice(false); setMakingSet(true); }}><Icon n="list" /><span><b>Add a Setlist</b><small>Plan a service lineup for the worship team</small></span></button>
+      </div>
+    </Modal>}
+    {makingSet && <P.NewSetlist onClose={() => setMakingSet(false)} />}
     {(needOnboard || editProf) && <ProfileSetup profile={profile} editing={editProf} onDone={() => { setOnboardDismiss(true); profileModal.set(false); }} />}
-    <SessionWatcher /><OtherDevicesPrompt /><Confirm /><Toasts /></>;
+    <NotificationWatcher /><SessionWatcher /><OtherDevicesPrompt /><Confirm /><Toasts /></>;
 }
 
 applyTheme();

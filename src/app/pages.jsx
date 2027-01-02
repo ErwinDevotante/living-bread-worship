@@ -3,22 +3,22 @@ import * as M from './music.js';
 import { auth, db, drop, isLocal, newId, remove, union } from './store.js';
 import { offline } from './audio/engine.js';
 import { EditItem, SongEdit, openAdd } from './add.jsx';
-import { LANGS, addSong, createSetlist, createSong, day, ensureMainTeam, log, newest, nextSunday, propagateSongToSetlists, putItems, syncAllSetlistsWithLibrary, today, transposeText, useAppRole, useDirectory } from './data.js';
+import { LANGS, addSong, createSetlist, createSong, day, ensureMainTeam, log, newest, nextSunday, propagateSongToSetlists, putItems, syncAllSetlistsWithLibrary, syncDirectory, today, transposeText, useAppRole, useDirectory } from './data.js';
 import { ACTIONS, connectMidi, midi } from './midi.js';
 import { Chart, SongView } from './song.jsx';
 import { InstallCard } from './tools.jsx';
 import { Arrange, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
 import { BandStrip, StageBand } from './stage-art.jsx';
-import { AdminPanel, AvailabilityPanel, CopySetlistButton, DuplicateFinder, FeedbackModal, LiveBanner, QuickMoodChips, RestedReport, SetlistQRModal, TemplatePicker } from './qol.jsx';
-import { DEFAULT_CHORD_DIRECTORIES, formatSetlistChat, getChordDirectories, keyChangedFromHistory, normalizeDomain, pivotChord, validatePrefsBackup } from './qol-utils.js';
+import { AdminPanel, CopySetlistButton, DuplicateFinder, FeedbackModal, LiveBanner, QuickMoodChips, RestedReport, SetlistQRModal, TemplatePicker } from './qol.jsx';
+import { DEFAULT_CHORD_DIRECTORIES, canEditChatMessage, formatSetlistChat, getChordDirectories, keyChangedFromHistory, normalizeDomain, pivotChord, restedSongs, splitMedleyParts, validatePrefsBackup } from './qol-utils.js';
 import { CHAT_REACTIONS, TEAM_ID, TEAM_NAME, TOPICS, canManageRecord, detectTopic, extractMentions, isAllCapsTitle, isLeaderOrAdmin, parseDateParts, roleEmoji, roleLabel, smartTitleCase } from './worship-utils.js';
 import { arrange } from './flow.js';
-import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
-import { profileModal } from './onboarding.jsx';
+import { pins, pinning, refreshPins, unpinAll, useSet, useSets } from './pins.js';
+import { TEAM_ROLES } from './onboarding.jsx';
 import { ActiveDevicesSection, removeSession } from './sessions.jsx';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
 import { downloadCompanionLauncher, getCloudGpuUrl, getCompanionUrl, probeCompanion, setCloudGpuUrl, setCompanionUrl } from './local-server.js';
-import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, SetDateBadge, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useList, useNet, user } from './ui.jsx';
+import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, SetDateBadge, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useLastSynced, useList, useNet, user } from './ui.jsx';
 
 const has = (s, q) => `${s.title} ${s.artist} ${(s.tags || []).join(' ')} ${s.genre || ''}`.toLowerCase().includes(q.toLowerCase());
 const mins = items => Math.round((items || []).reduce((a, s) => a + (s.duration || 240), 0) / 60);
@@ -34,12 +34,15 @@ function SongRow({ s, sung, showLastSung = true, creator, children }) {
 /* ---------- home ---------- */
 const until = date => { const n = Math.round((new Date(date + 'T12:00') - new Date(today() + 'T12:00')) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n < 7 ? new Date(date + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : `In ${n} days`; };
 export function Home() {
-  const u = user.use(), p = prefs.use(), sets = useSets(), songs = useList(u && 'songs', { order: ['updatedAt', 'desc'], limit: 400 }), kept = pins.use(), [saving, setSaving] = useState(false), [making, setMaking] = useState(false), seen = recent.get();
+  const u = user.use(), p = prefs.use(), sets = useSets(), songs = useList(u && 'songs', { order: ['updatedAt', 'desc'], limit: 400 }), kept = pins.use(), syncedAt = useLastSynced(), [saving, setSaving] = useState(false), [making, setMaking] = useState(false), [refreshing, setRefreshing] = useState(false), seen = recent.get();
+  const pullStart = useRef(0);
+  const doRefresh = async () => { if (refreshing) return; setRefreshing(true); try { await refreshPins(); toast('Synced with church library'); } finally { setRefreshing(false); } };
   if (!u) return <div class="page welcome"><img src="/logo.webp" alt="Jesus the Living Bread Church" width="200" height="200" /><h1>Songs for the worship team</h1><p>Chords, setlists and backing tracks for Jesus the Living Bread Church. Sign in to see this week's songs.</p><div class="row"><button class="main big" onClick={() => panel.set('signin')}>Sign in</button><Link class="btn big" to="/songs">Look at songs</Link></div><div class="welcome-stage"><StageBand id="welcome" /></div></div>;
   if (sets === undefined) return <Loading />;
   const soon = sets.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)), next = soon[0], items = next?.items || [], late = partOfDay();
   const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  return <div class="page home"><div class="titlebar"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
+  const syncLabel = syncedAt ? `Synced ${new Date(syncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : (isLocal ? 'Local offline mode' : 'Ready');
+  return <div class="page home" onTouchStart={e => { pullStart.current = scrollY === 0 && e.touches.length === 1 ? e.touches[0].clientY : 0; }} onTouchEnd={e => { if (pullStart.current && e.changedTouches[0].clientY - pullStart.current > 85) doRefresh(); pullStart.current = 0; }}><div class="titlebar"><div class="home-greet"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button type="button" class="sync-pill" onClick={doRefresh} disabled={refreshing} aria-label="Refresh sync"><Icon n="refresh" /><span>{refreshing ? 'Syncing…' : syncLabel}</span></button></div><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
     <LiveBanner sets={sets} />
     <section class={'service ' + late}><Sky at={late} />
       <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
@@ -68,10 +71,24 @@ const delSong = attempt(async s => {
 export function Songs() {
   const u = user.use(), p = prefs.use(), appRole = useAppRole(), dir = useDirectory();
   const dirByUid = useMemo(() => Object.fromEntries((dir || []).map(m => [m.id, m])), [dir]);
-  const [q, setQ] = useState(''), [tab, setTab] = useState('all'), [sort, setSort] = useState('new'), [lang, setLang] = useState(''), [tag, setTag] = useState(''), [topicFilter, setTopicFilter] = useState('');
-  const [stats, setStats] = useState(false), [showDups, setShowDups] = useState(false), [showRested, setShowRested] = useState(false), sets = useSets();
-  const sung = useMemo(() => { const m = {}; for (const s of sets || []) if (s.date && s.date <= today()) for (const i of s.items || []) if (i.songId && !(m[i.songId] > s.date)) m[i.songId] = s.date; return m; }, [sets]);
+  const [q, setQ] = useState(''), [tab, setTab] = useState('all'), [sort, setSort] = useState('new'), [lang, setLang] = useState(''), [tag, setTag] = useState(''), [topicFilter, setTopicFilter] = useState(''), [missingFilter, setMissingFilter] = useState('');
+  const [stats, setStats] = useState(false), [showDups, setShowDups] = useState(false), [showRested, setShowRested] = useState(false), [selecting, setSelecting] = useState(false), [picked, setPicked] = useState(() => new Set()), [bulkTopic, setBulkTopic] = useState(''), [bulkLang, setBulkLang] = useState(''), [bulkTag, setBulkTag] = useState(''), [medleySong, setMedleySong] = useState(null), sets = useSets();
   const library = useList(u ? 'songs' : 'songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
+  const sung = useMemo(() => {
+    const m = {};
+    const byId = new Map((library || []).map(s => [s.id, s]));
+    const mark = (id, date) => { if (id && !(m[id] > date)) m[id] = date; };
+    for (const s of sets || []) {
+      if (s.date && s.date <= today()) {
+        for (const i of s.items || []) {
+          mark(i.songId, s.date);
+          const linked = Array.isArray(i.medleyIds) ? i.medleyIds : (Array.isArray(byId.get(i.songId)?.medleyIds) ? byId.get(i.songId).medleyIds : []);
+          for (const mid of linked) mark(mid, s.date);
+        }
+      }
+    }
+    return m;
+  }, [sets, library]);
   const saved = useList(u && `users/${u.uid}/saved`, u ? { limit: 400 } : null);
   useEffect(() => {
     if (u && Array.isArray(library) && Array.isArray(sets) && sets.length) {
@@ -83,7 +100,16 @@ export function Songs() {
   const tags = [...new Set((all || []).flatMap(s => [...(s.tags || []), s.genre].filter(Boolean)))].sort();
   const showLastSung = p.showLastSung !== false;
   const list = (all || [])
-    .filter(s => has(s, q) && (!lang || s.language === lang) && (!tag || s.tags?.includes(tag) || s.genre === tag) && (!topicFilter || (s.topic || detectTopic(s)) === topicFilter))
+    .filter(s => {
+      if (!has(s, q)) return false;
+      if (lang && s.language !== lang) return false;
+      if (tag && !(s.tags?.includes(tag) || s.genre === tag)) return false;
+      if (topicFilter && (s.topic || detectTopic(s)) !== topicFilter) return false;
+      if (missingFilter === 'nochart' && (s.chart || '').trim()) return false;
+      if (missingFilter === 'nokey' && s.key) return false;
+      if (missingFilter === 'nobpm' && Number(s.bpm) > 0) return false;
+      return true;
+    })
     .sort({ new: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0), az: (a, b) => a.title.localeCompare(b.title), rating: (a, b) => rating(b).avg - rating(a).avg || rating(b).n - rating(a).n, popular: (a, b) => rating(b).n - rating(a).n, rest: (a, b) => (sung[a.id] || '').localeCompare(sung[b.id] || '') }[sort]);
   const allCaps = (library || []).filter(s => (isAllCapsTitle(s.title) || isAllCapsTitle(s.artist)) && canManageRecord(s, u, appRole));
   const fixAllCaps = attempt(async () => {
@@ -100,10 +126,58 @@ export function Songs() {
     }
     toast(`Updated ${allCaps.length} song${allCaps.length > 1 ? 's' : ''}`);
   });
+  const togglePick = sid => setPicked(prev => { const n = new Set(prev); if (n.has(sid)) n.delete(sid); else n.add(sid); return n; });
+  const applyBulk = attempt(async () => {
+    const targets = (library || []).filter(s => picked.has(s.id) && canManageRecord(s, u, appRole));
+    if (!targets.length) return toast('Select at least one song you can edit.', true);
+    const cleanTag = bulkTag.trim();
+    if (!bulkTopic && !bulkLang && !cleanTag) return toast('Choose a topic, language, or tag to apply.', true);
+    let count = 0;
+    for (const s of targets) {
+      const patch = {};
+      if (bulkTopic && s.topic !== bulkTopic) patch.topic = bulkTopic;
+      if (bulkLang && s.language !== bulkLang) patch.language = bulkLang;
+      if (cleanTag && !(s.tags || []).includes(cleanTag)) patch.tags = [...(s.tags || []), cleanTag];
+      if (!Object.keys(patch).length) continue;
+      patch.updatedAt = Date.now();
+      await db.update('songs/' + s.id, patch);
+      await propagateSongToSetlists({ ...s, ...patch }, {}, u, appRole);
+      count++;
+    }
+    setPicked(new Set()); setBulkTopic(''); setBulkLang(''); setBulkTag(''); setSelecting(false);
+    toast(count ? `Updated ${count} song${count === 1 ? '' : 's'}` : 'Selected songs already matched');
+  });
+  const bulkFixCaps = attempt(async () => {
+    const targets = (library || []).filter(s => picked.has(s.id) && canManageRecord(s, u, appRole));
+    let count = 0;
+    for (const s of targets) {
+      const nextT = smartTitleCase(s.title || ''), nextA = s.artist ? smartTitleCase(s.artist) : '';
+      if (nextT === s.title && nextA === (s.artist || '')) continue;
+      const patch = { title: nextT, artist: nextA, updatedAt: Date.now() };
+      await db.update('songs/' + s.id, patch);
+      await propagateSongToSetlists({ ...s, ...patch }, {}, u, appRole);
+      count++;
+    }
+    toast(count ? `Fixed CAPS on ${count} song${count === 1 ? '' : 's'}` : 'No case changes needed');
+  });
   const n = k => { const c = pools[k]?.filter(s => has(s, q)).length; return c ? ` ${c}` : ''; }, add = () => openAdd({ q });
-  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && <button onClick={() => setShowDups(true)}>Duplicates</button>}{allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
+  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && <button onClick={() => setShowDups(true)}>Duplicates</button>}{u && <button aria-pressed={selecting} onClick={() => { setSelecting(x => !x); setPicked(new Set()); }}>{selecting ? 'Done' : 'Select'}</button>}{allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
     <label class="searchbox"><Icon n="search" /><input id="find" type="search" placeholder="Search by title, artist or tag" aria-label="Search songs" value={q} onInput={e => setQ(e.target.value)} /></label>
+    <div class="quick-filter-chips" role="group" aria-label="Quick filters">
+      {['Tagalog', 'English', 'Taglish'].map(l => <button key={l} type="button" class={lang === l ? 'on' : ''} onClick={() => setLang(cur => (cur === l ? '' : l))}>{l}</button>)}
+      <button type="button" class={missingFilter === 'nochart' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nochart' ? '' : 'nochart'))}>No Chart</button>
+      <button type="button" class={missingFilter === 'nokey' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nokey' ? '' : 'nokey'))}>No Key</button>
+      <button type="button" class={missingFilter === 'nobpm' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nobpm' ? '' : 'nobpm'))}>No BPM</button>
+    </div>
     {p.showMoodTags && <QuickMoodChips value={tag} onChange={setTag} />}
+    {selecting && <div class="bulk-bar">
+      <b>{picked.size} selected</b>
+      <select aria-label="Bulk topic" value={bulkTopic} onChange={e => setBulkTopic(e.target.value)}><option value="">Set topic…</option>{TOPICS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+      <select aria-label="Bulk language" value={bulkLang} onChange={e => setBulkLang(e.target.value)}><option value="">Set language…</option>{LANGS.map(l => <option key={l} value={l}>{l}</option>)}</select>
+      <input placeholder="Add tag…" value={bulkTag} onInput={e => setBulkTag(e.target.value)} />
+      <button type="button" class="main" disabled={!picked.size} onClick={applyBulk}>Apply</button>
+      <button type="button" disabled={!picked.size} onClick={bulkFixCaps}>Fix CAPS</button>
+    </div>}
     <div class="titlebar"><Tabs label="Which songs" value={tab} onChange={t => { setTab(t); setTag(''); }} items={[['all', 'All Songs' + n('all')], ['mine', 'Added by Me' + n('mine'), !u], ['saved', 'Saved' + n('saved'), !u]]} />
       <div class="row filters">
         <select aria-label="Topic" value={topicFilter} onChange={e => setTopicFilter(e.target.value)}><option value="">All topics</option>{TOPICS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
@@ -114,17 +188,39 @@ export function Songs() {
     {all === undefined ? <Loading /> : list.length ? <ul class="list">{list.slice(0, 200).map(s => {
       const canEdit = canManageRecord(s, u, appRole);
       const creator = dirByUid[s.ownerId] || (s.ownerName ? { name: s.ownerName, role: '' } : null);
+      const isSlash = splitMedleyParts(s.title).length >= 2;
       return <SongRow s={s} sung={sung[s.id]} showLastSung={showLastSung} creator={creator} key={s.id}>
+        {selecting && canEdit && <input type="checkbox" class="bulk-check" aria-label={`Select ${s.title}`} checked={picked.has(s.id)} onChange={() => togglePick(s.id)} />}
         {s.trackId && <span class="tag">Track</span>}
-        {canEdit ? <Menu label={`More for ${s.title}`} items={[['edit', 'Edit', () => go(`/songs/${s.id}/edit`)], ['trash', 'Delete', () => delSong(s), true]]} /> : tab === 'saved' ? <Menu label={`More for ${s.title}`} items={[['x', 'Remove from saved', attempt(() => db.del(`users/${u.uid}/saved/${s.id}`))]]} /> : null}
+        {Array.isArray(s.medleyIds) && s.medleyIds.length > 0 && <span class="tag" title="Linked medley songs">{s.medleyIds.length} linked</span>}
+        {!selecting && (canEdit ? <Menu label={`More for ${s.title}`} items={[['edit', 'Edit', () => go(`/songs/${s.id}/edit`)], isSlash && ['link', 'Link medley songs', () => setMedleySong(s)], ['trash', 'Delete', () => delSong(s), true]].filter(Boolean)} /> : tab === 'saved' ? <Menu label={`More for ${s.title}`} items={[['x', 'Remove from saved', attempt(() => db.del(`users/${u.uid}/saved/${s.id}`))]]} /> : null)}
       </SongRow>;
     })}</ul>
-      : q || tag || lang || topicFilter ? <Empty title="No songs match">{u && q && <button class="main" onClick={add}>Add "{q}"</button>}</Empty>
+      : q || tag || lang || topicFilter || missingFilter ? <Empty title="No songs match">{u && q && <button class="main" onClick={add}>Add "{q}"</button>}</Empty>
         : <Empty title={{ all: 'Add the team\'s first song', mine: 'You haven\'t added a song yet', saved: 'Nothing saved yet' }[tab]}><p>{{ all: 'Songs added here are shared with the whole church worship team.', mine: 'Find chords on Google, paste a chart, or open a PDF.', saved: 'Bookmark songs from the church library to find them quickly.' }[tab]}</p>{u && tab !== 'saved' && <button class="main" onClick={add}>Add a song</button>}</Empty>}
     {stats && <Insights sets={sets} songs={library} onClose={() => setStats(false)} />}
     {showDups && <DuplicateFinder songs={library} sets={sets} onClose={() => setShowDups(false)} />}
     {showRested && <RestedReport songs={library} sets={sets} onClose={() => setShowRested(false)} />}
+    {medleySong && <MedleyLinkModal song={medleySong} library={library || []} onClose={() => setMedleySong(null)} />}
   </div>;
+}
+function MedleyLinkModal({ song, library, onClose }) {
+  const parts = splitMedleyParts(song.title);
+  const [selected, setSelected] = useState(() => new Set(Array.isArray(song.medleyIds) ? song.medleyIds : []));
+  const candidates = library.filter(x => x.id !== song.id && parts.some(pt => (x.title || '').toLowerCase().includes(pt.toLowerCase()))).concat(
+    library.filter(x => x.id !== song.id && !parts.some(pt => (x.title || '').toLowerCase().includes(pt.toLowerCase()))).slice(0, 20),
+  );
+  const toggle = id => setSelected(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const save = attempt(async () => {
+    await db.update('songs/' + song.id, { medleyIds: [...selected], updatedAt: Date.now() });
+    toast('Linked medley songs');
+    onClose();
+  });
+  return <Modal title={`Link medley songs: ${song.title}`} onClose={onClose} wide>
+    <p class="quiet">Detected parts: {parts.join(' · ')}. Linked songs get credited as sung when this medley is scheduled.</p>
+    <ul class="list">{candidates.slice(0, 30).map(c => <li class="item" key={c.id}><label class="row grow"><input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} /><span class="names"><b>{c.title}</b><span>{c.artist || 'Unknown artist'}</span></span></label>{c.key && <span class="keytag">{c.key}</span>}</li>)}</ul>
+    <footer><button type="button" onClick={onClose}>Cancel</button><button class="main" onClick={save}>Save links</button></footer>
+  </Modal>;
 }
 export function SongPage({ id, editing }) {
   const u = user.use(), appRole = useAppRole(), dir = useDirectory(), song = useDoc('songs/' + id);
@@ -153,7 +249,7 @@ export function SongPage({ id, editing }) {
 }
 
 /* ---------- setlists ---------- */
-function NewSetlist({ onClose }) {
+export function NewSetlist({ onClose }) {
   const [t, setT] = useState(''), [d, setD] = useState(nextSunday());
   return <Modal title="New setlist" onClose={onClose}><form onSubmit={attempt(async e => {
     e.preventDefault();
@@ -192,8 +288,8 @@ export function Setlists() {
       if (ad !== bd) return (sort === 'new' ? bd.localeCompare(ad) : ad.localeCompare(bd));
       return ((b.createdAt || 0) - (a.createdAt || 0)) * (sort === 'new' ? 1 : -1);
     });
-  return <div class="page"><div class="titlebar"><h1>Setlists</h1><div class="row">{prefs.use().showTemplates && <button onClick={() => needUser() && setTplOpen(true)}>Template</button>}<button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div></div>
-    <div class="row stackrow"><label class="searchbox grow"><Icon n="search" /><input type="search" aria-label="Search setlists or songs" placeholder="Search setlists or songs" value={q} onInput={e => setQ(e.target.value)} /></label><Choice label="Sort" value={sort} onChange={setSort} items={[['new', 'By date'], ['old', 'Oldest'], ['az', 'A to Z']]} /></div>
+  return <div class="page"><div class="titlebar"><h1>Setlists</h1><div class="row"><button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div></div>
+    <div class="setlists-toolbar"><label class="searchbox grow"><Icon n="search" /><input type="search" aria-label="Search setlists or songs" placeholder="Search setlists or songs" value={q} onInput={e => setQ(e.target.value)} /></label><div class="setlists-toolbar-row2"><Choice label="Sort" value={sort} onChange={setSort} items={[['new', 'By date'], ['old', 'Oldest'], ['az', 'A to Z']]} />{prefs.use().showTemplates && <button class="tpl-btn" onClick={() => needUser() && setTplOpen(true)}>Template</button>}</div></div>
     {all === undefined ? <Loading /> : !l.length ? <Empty title={q ? 'No setlists match' : 'No setlists yet'}><p>{!q && 'Make one for the next service, then add songs to it.'}</p></Empty> : sort === 'new' && !q
       ? <>{[['Coming up', l.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date))], ['Past', l.filter(s => !(s.date && s.date >= today())).sort((a, b) => (b.date || '').localeCompare(a.date || ''))]].map(([t, x]) => x.length > 0 && <section key={t}><h2>{t}</h2><ul class="list">{x.map(s => <SetRow s={s} key={s.id} />)}</ul></section>)}</>
       : <ul class="list">{l.map(s => <SetRow s={s} key={s.id} />)}</ul>}
@@ -213,7 +309,19 @@ export function SetlistPage({ id }) {
   if (set === undefined) return <Loading />;
   if (!set) return <Missing what="setlist" />;
   const items = set.items || [], shown = items.filter(i => has(i, q)), shut = () => setBox(null);
-  const move = attempt(async (from, to) => { if (from == null || from === to || to < 0 || to >= items.length) return; const l = [...items], [x] = l.splice(from, 1); l.splice(to, 0, x); await putItems(set, l, `moved ${x.title} to number ${to + 1}`); });
+  const move = attempt(async (from, to) => {
+    if (from == null || from === to || to < 0 || to >= items.length) return;
+    const prev = [...items];
+    const l = [...items], [x] = l.splice(from, 1);
+    l.splice(to, 0, x);
+    await putItems(set, l, `moved ${x.title} to number ${to + 1}`);
+    toast(`Moved ${x.title} to #${to + 1}`, false, attempt(() => putItems(set, prev, `undid reorder of ${x.title}`)), 'Undo');
+  });
+  const toggleMedley = attempt(async it => {
+    const nextVal = !it.medleyNext;
+    await putItems(set, items.map(x => (x.id === it.id ? { ...x, medleyNext: nextVal } : x)), `${nextVal ? 'linked' : 'unlinked'} medley after ${it.title}`);
+    toast(nextVal ? 'Linked as seamless medley' : 'Medley link removed');
+  });
   const del = attempt(async it => {
     const at = items.indexOf(it), was = tracks?.items?.[it.id];
     await putItems(set, items.filter(x => x.id !== it.id), `removed ${it.title}`);
@@ -233,7 +341,7 @@ export function SetlistPage({ id }) {
   const rekey = (it, k) => attempt(() => putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, it.key ? M.semitonesBetween(it.key, k) : 0, k) } : x)), `changed ${it.title} to ${k}`))();
   return <div class="page setlist"><div class="titlebar"><div><button class="plain" onClick={() => go('/setlists')}><Icon n="back" />Setlists</button><h1>{set.title}</h1><p class="quiet">{day(set.date)}. {items.length} song{items.length === 1 ? '' : 's'}, about {mins(items)} min. By {set.ownerName}.</p></div>
     <div class="row noprint">{items.length > 0 && <button class={'main big' + (isLive ? ' islive' : '')} onClick={() => go(`/perform/${id}/${(isLive && live.itemId) || items[0].id}`)}><Icon n="play" />{sameUserLive ? 'Live on another device — Take over here' : isLive ? `Join ${live.name}, live now` : 'Start'}</button>}
-      <button onClick={() => go('/booth/' + id)}><Icon n="tv" />Tech Booth</button><CopySetlistButton set={set} roster={rosterDoc?.list || []} /><button onClick={() => setBox('qr')}>QR</button>{u && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
+      <CopySetlistButton set={set} roster={rosterDoc?.list || []} /><button onClick={() => setBox('qr')}>QR</button>{u && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
       {u && <button class={kept ? 'kept' : ''} onClick={() => setBox('offline')}><Icon n={kept ? 'saved' : 'download'} />{saving != null ? `Saving, ${Math.round(saving * 100)}%` : kept ? 'Saved' : 'Save offline'}</button>}
       <Menu items={[['share', 'Send as a message', () => share(set.title, formatSetlistChat({ ...set, dateLabel: day(set.date), roster: rosterDoc?.list || [] }, location.origin))], set.date && ['cal', 'Add to calendar', () => toCalendar(set)], ['print', 'Print the list', () => print()], items.length > 0 && ['book', 'Print all the charts', () => setBox('book')], editor && ['gear', 'Settings', () => setBox('settings')], u && ['clock', 'Edit logs', () => setBox('logs')]]} /></div></div>
     {copy && <p class="hint">You're seeing the copy saved on this device. Changes need a connection.</p>}
@@ -241,10 +349,10 @@ export function SetlistPage({ id }) {
       <div class="setlist-main">
         {items.length > 6 && <label class="searchbox noprint"><Icon n="search" /><input type="search" aria-label="Search this setlist" placeholder="Search this setlist" value={q} onInput={e => setQ(e.target.value)} /></label>}
         {shown.length ? <ol class={'list numbered' + (drag ? ' dragging' : '')} ref={list}>{shown.map(it => { const i = items.indexOf(it); return <li class={'item' + (drag?.i === i ? ' lifted' : '')} key={it.id} style={slide(i)}>
-          {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
+          {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}{it.medleyNext && i < items.length - 1 ? <span class="medley-badge" title="Seamless medley into next song"> ↷</span> : null}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
           <span class="facts">{(() => { const chg = keyChangedFromHistory(it.songId, it.key, allSetsForHist || [], id); return chg ? <span class="tag warn" title={`Previously sung in ${chg.key} on ${chg.date}`}>Was {chg.key}</span> : null; })()}{(() => { const pv = i > 0 ? pivotChord(items[i - 1]?.key, it.key) : null; return pv ? <span class="pivot-tip wideonly" title={pv}>Pivot</span> : null; })()}{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
           {editor ? <><select class="keytag" aria-label={`Key for ${it.title}`} value={it.key} onChange={e => rekey(it, e.target.value)}>{!it.key && <option value="">Key</option>}{(M.isMinor(it.key) ? M.MINOR_KEYS : M.KEYS).map(k => <option>{k}</option>)}</select>
-            <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]]} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
+            <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], i < items.length - 1 && ['link', it.medleyNext ? 'Unlink medley' : 'Medley into next', () => toggleMedley(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]].filter(Boolean)} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
           : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <p>Add songs you have, or make a new one from the sidebar.</p>}</Empty>}
       </div>
       {(editor || (u && !q && prefs.get().showPractice) || !q) && <aside class="setlist-side noprint">
@@ -292,6 +400,7 @@ function PickSongs({ set, onClose }) {
     return m;
   }, [allSets, set.id]);
   const now = useDoc('setlists/' + set.id) || set, inSet = new Set((now.items || []).map(i => i.songId)), all = newest(songs || []), l = all.filter(s => has(s, q));
+  const rested = useMemo(() => restedSongs(all, allSets || [], 90, today()).filter(r => has(r.song, q)), [all, allSets, q]);
   const add = async s => addSong(await db.get('setlists/' + set.id), s, s.trackId && s.ownerId === u.uid ? await db.get('tracks/' + s.trackId) : null);
   const one = async s => { if (busy) return; setBusy(s.id); try { await add(s); } catch (e) { toast(e, true); } setBusy(null); }, flat = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const many = attempt(async () => {
@@ -299,10 +408,12 @@ function PickSongs({ set, onClose }) {
     try { for (const t of titles) { const [rawName, rawArtist = ''] = t.split(/\s+[-–—]\s+/), name = smartTitleCase(rawName), artist = rawArtist ? smartTitleCase(rawArtist) : '', old = all.find(s => flat(s.title) === flat(name)); if (old) await add(old); else { const d = { title: name, artist }, id = await createSong(d); await add({ ...d, id, chart: '' }); made++; } } toast(`Added ${titles.length} song${titles.length === 1 ? '' : 's'}${made ? `. ${made} still need${made === 1 ? '' : 's'} a chart.` : ''}`); onClose(); } finally { setBusy(null); }
   });
   const fresh = () => { onClose(); openAdd({ setId: set.id, q }); };
-  return <Modal title={`Add to ${set.title}`} onClose={onClose} wide class="tall"><Tabs label="Add songs" value={way} onChange={setWay} items={[['all', 'Church library'], ['list', 'Paste a list']]} />
+  return <Modal title={`Add to ${set.title}`} onClose={onClose} wide class="tall"><Tabs label="Add songs" value={way} onChange={setWay} items={[['all', 'Church library'], ['rested', 'Rested'], ['list', 'Paste a list']]} />
     {way === 'all' ? <><label class="searchbox"><Icon n="search" /><input type="search" aria-label="Search church songs" placeholder="Search church library" value={q} onInput={e => setQ(e.target.value)} /></label>
       <button class="newsong" onClick={fresh}><Icon n="plus" /><span><b>{q ? `New song: ${q}` : 'New song'}</b><small>Google it, paste a chart or open a PDF</small></span></button>
       {songs === undefined ? <Loading /> : <ul class="list">{l.slice(0, 200).map(s => { const prev = lastKeyMap[s.id]; return <li class="item" key={s.id}><Art src={s.artwork} title={s.title} song={s} /><span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown artist'}{prev ? ` · Last in ${prev.key} (${prev.date})` : ''}</span></span>{s.key && <span class="keytag">{s.key}</span>}<button class={inSet.has(s.id) ? 'added' : ''} disabled={busy === s.id} aria-label={`Add ${s.title}`} onClick={() => one(s)}>{inSet.has(s.id) ? 'Added' : 'Add'}</button></li>; })}</ul>}<footer><button class="main" onClick={onClose}>Done</button></footer></>
+      : way === 'rested' ? <><label class="searchbox"><Icon n="search" /><input type="search" aria-label="Search rested songs" placeholder="Filter rested songs (90+ days)" value={q} onInput={e => setQ(e.target.value)} /></label>
+        {songs === undefined ? <Loading /> : rested.length ? <ul class="list">{rested.slice(0, 100).map(({ song: s, lastSung }) => <li class="item" key={s.id}><Art src={s.artwork} title={s.title} song={s} /><span class="names"><b>{s.title}</b><span>{lastSung ? `Last sung ${lastSung}` : 'Never scheduled yet'}{s.key ? ` · ${s.key}` : ''}</span></span>{s.key && <span class="keytag">{s.key}</span>}<button class={inSet.has(s.id) ? 'added' : ''} disabled={busy === s.id} onClick={() => one(s)}>{inSet.has(s.id) ? 'Added' : 'Add'}</button></li>)}</ul> : <p class="quiet">Every song has been sung in the last 90 days.</p>}<footer><button class="main" onClick={onClose}>Done</button></footer></>
       : <><Field label="Song titles, one on each line" hint="Existing church songs are matched by title. New titles use Smart Title Case."><textarea rows="9" value={text} onInput={e => setText(e.target.value)} placeholder={'Amazing Grace - John Newton\nAnother song'} /></Field><footer><button onClick={onClose}>Cancel</button><button class="main" disabled={busy || !text.trim()} onClick={many}>{busy ? 'Adding' : 'Add them all'}</button></footer></>}</Modal>;
 }
 function SetLogs({ id, onClose }) { const logs = useList(`setlists/${id}/logs`, { order: ['at', 'desc'], limit: 100 }); return <Modal title="Edit logs" onClose={onClose}>{logs === undefined ? <Loading /> : logs.length ? <ul class="log">{logs.map(l => <li key={l.id}><b>{l.name}</b> {l.what}<time>{new Date(l.at).toLocaleString()}</time></li>)}</ul> : <p>No changes yet.</p>}</Modal>; }
@@ -345,19 +456,32 @@ function Members({ doc, path, roles }) {
 const session = sessionStorage.livingbreadSession ??= newId();
 export function Perform({ id, itemId }) {
   const u = user.use(), appRole = useAppRole(), { set, tracks, copy } = useSet(id), editor = !copy && canManageRecord(set, u, appRole);
-  const live = useDoc(u && !copy ? 'live/' + id : null), netOn = useNet(), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [order, setOrder] = useState(false), [away, setAway] = useState(false), [edit, setEdit] = useState(null);
+  const live = useDoc(u && !copy ? 'live/' + id : null), netOn = useNet(), [clock, setClock] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), [order, setOrder] = useState(false), [away, setAway] = useState(false), [edit, setEdit] = useState(null), [stageLock, setStageLock] = useState(false);
   useEffect(() => { const t = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), 15000); return () => clearInterval(t); }, []);
   const on = live?.active && Date.now() - live.stamp < 6 * 3600e3, leading = on && live.session === session, following = on && !leading && !away;
   const items = set?.items || [], i = Math.max(0, items.findIndex(x => x.id === itemId)), it = items[i], last = useRef({});
+  const origSong = useDoc(it?.songId ? 'songs/' + it.songId : null);
   const send = useRef(); send.current = attempt(p => { last.current = { ...last.current, ...p }; return db.set('live/' + id, { active: true, session, uid: u.uid, name: u.name, itemId: it.id, ...last.current, stamp: Date.now() }); });
   const open = n => items[n] && go(`/perform/${id}/${items[n].id}`);
   useAction({ nextSong: () => open(i + 1), prevSong: () => open(i - 1) });
-  // Swipe to the next or previous song. Starts away from the edges, where phones use swipes to go back.
+  // Stage Mode phone lock: guard accidental browser Back navigation
   useEffect(() => {
+    if (!stageLock) return;
+    history.pushState({ lbwStageLock: true }, '', location.href);
+    const onPop = () => {
+      history.pushState({ lbwStageLock: true }, '', location.href);
+      toast('Stage Mode locked — tap unlock icon to leave');
+    };
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, [stageLock]);
+  // Swipe to the next or previous song (disabled when Stage Mode is locked).
+  useEffect(() => {
+    if (stageLock) return;
     let a; const down = e => { const t = e.touches[0]; a = e.touches.length === 1 && t.clientX > 28 && t.clientX < innerWidth - 28 && e.target.closest?.('.score') && !e.target.closest('.jump,.shapes,input,select') ? { x: t.clientX, y: t.clientY, at: Date.now() } : null; };
     const up = e => { if (!a) return; const t = e.changedTouches[0], dx = t.clientX - a.x, dy = Math.abs(t.clientY - a.y); if (Math.abs(dx) > 80 && dy < 45 && Date.now() - a.at < 600 && !following) open(i + (dx < 0 ? 1 : -1)); a = null; }, more = e => { if (e.touches.length > 1) a = null; };
     addEventListener('touchstart', down, { passive: true }); addEventListener('touchmove', more, { passive: true }); addEventListener('touchend', up); return () => { removeEventListener('touchstart', down); removeEventListener('touchmove', more); removeEventListener('touchend', up); };
-  });
+  }, [stageLock, following, i, items.length]);
   useEffect(() => { if (following && live.itemId !== itemId && items.some(x => x.id === live.itemId)) go(`/perform/${id}/${live.itemId}`, true); }, [following, live?.itemId]);
   useEffect(() => { if (leading) send.current({ section: 0 }); }, [itemId]);
   useEffect(() => () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }, []);
@@ -368,12 +492,14 @@ export function Perform({ id, itemId }) {
   const stop = attempt(() => db.update('live/' + id, { active: false, stamp: Date.now() }));
   const onTrack = attempt(async p => { const t = tracks?.items?.[it.id]; if (t) await db.update(`setlists/${id}/private/tracks`, { ['items.' + it.id]: { ...t, ...p } }); });
   const t = tracks?.items?.[it.id];
-  return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" onClick={() => go('/setlists/' + id)} /><i class={`sync-dot ${!netOn ? 'red' : on ? 'green' : 'amber'}`} title={!netOn ? 'Offline' : on ? 'Live synced' : 'Standby'} />{prefs.get().showClock !== false && <span class="stage-clock">{clock}</span>}{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
+  const nextIt = items[i + 1];
+  const medleyInfo = it.medleyNext && nextIt && !following ? { nextKey: nextIt.key || '', pivot: pivotChord(it.key, nextIt.key) } : null;
+  return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '') + (stageLock ? ' stage-locked' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" disabled={stageLock} onClick={() => !stageLock && go('/setlists/' + id)} /><i class={`sync-dot ${!netOn ? 'red' : on ? 'green' : 'amber'}`} title={!netOn ? 'Offline' : on ? 'Live synced' : 'Standby'} />{prefs.get().showClock !== false && <span class="stage-clock">{clock}</span>}<IconBtn n={stageLock ? 'lock' : 'unlock'} label={stageLock ? 'Unlock Stage Mode' : 'Lock Stage Mode'} aria-pressed={stageLock} onClick={() => { setStageLock(v => !v); toast(!stageLock ? 'Stage Mode locked (swipes & Back guarded)' : 'Stage Mode unlocked'); }} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
     <div class="pick"><IconBtn n="back" label="Previous song" disabled={i === 0 || following} onClick={() => open(i - 1)} /><select aria-label="Song" value={it.id} disabled={following} onChange={e => go(`/perform/${id}/${e.target.value}`)}>{items.map((x, n) => <option value={x.id}>{n + 1}. {x.title}</option>)}</select><IconBtn n="next" label="Next song" disabled={i === items.length - 1 || following} onClick={() => open(i + 1)} /></div>
     <div class="row">{leading ? <><b class="livedot">You're leading</b><button onClick={stop}>Stop</button></> : on ? (() => { const sameUser = live.uid === u?.uid; return <><b class="livedot">{sameUser ? 'Live on another device' : away ? `${live.name} is leading` : `Following ${live.name}`}</b>{!sameUser && <button onClick={() => setAway(!away)}>{away ? 'Follow' : 'Look around'}</button>}{(editor || sameUser) && <button class={sameUser ? 'main' : ''} onClick={() => { setAway(false); send.current({ section: 0 }); }}>{sameUser ? 'Switch lead here' : 'Lead instead'}</button>}</>; })() : editor && <button class="main" onClick={() => { setAway(false); send.current({ section: 0 }); }}><Icon n="live" /><span>Lead<span class="wideonly"> the team</span></span></button>}</div></nav>
-    <SongView key={it.id} song={it} setId={id} track={t} canEdit={editor} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)], ['tv', 'Open Tech Booth', () => go(`/booth/${id}`)], ['tv', 'Show projector screen', () => go(`/show/${id}/${it.id}`)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
+    <SongView key={it.id} song={it} origKey={it.origKey || origSong?.key || ''} medley={medleyInfo} setId={id} track={t} canEdit={editor} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
       onKey={editor ? async (k, by) => { await putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, by, k) } : x)), `changed ${it.title} to ${k}`); toast(`Saved in ${k}`); } : null}
-      next={items[i + 1] && !following ? { title: items[i + 1].title, go: () => open(i + 1) } : null}
+      next={nextIt && !following ? { title: nextIt.title, go: () => open(i + 1) } : null}
       live={{ leading, publish: leading ? p => { if (JSON.stringify(p) !== JSON.stringify(last.current)) send.current(p); } : null, publishCue: leading ? cue => send.current({ cue, cueStamp: Date.now() }) : null, at: following && live.itemId === it.id ? live : null, whisper: live?.whisper, whisperStamp: live?.whisperStamp, whisperFrom: live?.whisperFrom }} />
     {order && <Arrange set={set} item={it} onClose={() => setOrder(false)} />}
     {edit && <EditItem set={set} item={edit} onClose={() => setEdit(null)} />}</>;
@@ -382,13 +508,12 @@ export function Perform({ id, itemId }) {
 /* ---------- single worship team, rich conversations, activity ---------- */
 export function Band({ tab = 'chat' }) {
   const normTab = tab === 'messages' ? 'chat' : tab === 'people' ? 'members' : tab === 'timeline' ? 'activity' : tab;
-  const u = user.use(), team = useDoc('teams/' + TEAM_ID), [inviting, setInviting] = useState(false);
+  const u = user.use(), team = useDoc('teams/' + TEAM_ID);
   useEffect(() => { if (u) ensureMainTeam(u); }, [u?.uid]);
   if (team === undefined) return <Loading />;
-  return <div class="page team-page"><div class="titlebar"><div><h1>{team?.name || TEAM_NAME}</h1><p class="quiet">One shared church worship team · songs, setlists & conversations</p></div><div class="row"><button onClick={() => setInviting(true)}><Icon n="link" />Invite</button></div></div>
+  return <div class="page team-page"><div class="titlebar"><div><h1>{TEAM_NAME}</h1><p class="quiet">One shared church worship team · songs, setlists & conversations</p></div></div>
     <Tabs label="Team" value={normTab} onChange={x => go(`/team/${x}`)} items={[['chat', 'Chat'], ['members', 'Members'], ['activity', 'Activity']]} />
-    {normTab === 'members' ? <TeamMembers team={team} /> : normTab === 'activity' ? <Timeline /> : <Messages cur={TEAM_ID} />}
-    {inviting && <Modal title={`Invite to ${TEAM_NAME}`} onClose={() => setInviting(false)}><Invite kind="teams" id={TEAM_ID} /></Modal>}</div>;
+    {normTab === 'members' ? <TeamMembers team={team} /> : normTab === 'activity' ? <Timeline /> : <Messages cur={TEAM_ID} />}</div>;
 }
 function TeamMembers({ team }) {
   const u = user.use(), appRole = useAppRole(), dir = useDirectory(), roles = useList(u ? 'roles' : null);
@@ -403,28 +528,23 @@ function TeamMembers({ team }) {
   }, [u?.uid, appRole, team?.id, dir?.length]);
   const roleByUid = Object.fromEntries((roles || []).map(r => [r.id, r.role]));
   const map = new Map();
-  for (const m of dir || []) map.set(m.id, { uid: m.id, name: m.name || 'Member', role: m.role || '', role2: m.role2 || '', awayDates: Array.isArray(m.awayDates) ? m.awayDates : [], appRole: roleByUid[m.id] || m.appRole || 'member' });
+  for (const m of dir || []) map.set(m.id, { uid: m.id, name: m.name || 'Member', role: m.role || '', role2: m.role2 || '', appRole: roleByUid[m.id] || m.appRole || 'member' });
   for (const [uid, info] of Object.entries(team?.members || {})) {
-    if (!map.has(uid)) map.set(uid, { uid, name: info?.name || 'Member', role: info?.instrument || '', role2: '', awayDates: [], appRole: roleByUid[uid] || 'member' });
+    if (!map.has(uid)) map.set(uid, { uid, name: info?.name || 'Member', role: info?.instrument || '', role2: '', appRole: roleByUid[uid] || 'member' });
   }
   const members = [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const futureAway = arr => arr.filter(d => d >= today()).slice(0, 3);
   return <section class="col">
     <p class="quiet">{members.length} member{members.length === 1 ? '' : 's'} in {TEAM_NAME}</p>
     {!members.length ? <p class="quiet">No members synced yet. Update your role in Preferences to appear here.</p> : (
       <ul class="list members">
-        {members.map(m => {
-          const away = futureAway(m.awayDates);
-          return <li class="item" key={m.uid}>
+        {members.map(m => <li class="item" key={m.uid}>
             <Face name={m.name} role={m.role} />
             <span class="names">
               <b><MemberName name={`${m.name}${m.uid === u?.uid ? ' (you)' : ''}`} role={m.role} role2={m.role2} /></b>
               <span>{[m.role ? roleLabel(m.role) : 'Team member', m.role2 && roleLabel(m.role2)].filter(Boolean).join(' · ')}</span>
-              {away.length > 0 && <small class="away-hint">Away: {away.map(d => day(d).replace(/^\w+,?\s*/, '')).join(', ')}</small>}
             </span>
             {m.appRole === 'super_admin' ? <span class="tag gold-tag">Super Admin</span> : m.appRole === 'leader' ? <span class="tag">Leader</span> : <span class="facts">Member</span>}
-          </li>;
-        })}
+          </li>)}
       </ul>
     )}
   </section>;
@@ -495,7 +615,7 @@ function ShareCardModal({ onClose, onShare }) {
     <ul class="list">{filtered.map(x => {
       const dp = kind === 'setlist' ? parseDateParts(x.date) : null;
       return <li class="item" key={x.id}>
-        {kind === 'song' ? <Art src={x.artwork} title={x.title} song={x} /> : <span class="date date-year">{dp ? <><small class="d-mon">{dp.month}</small><b>{dp.day}</b><small class="d-yr">{dp.year}</small></> : <Icon n="list" />}</span>}
+        {kind === 'song' ? <Art src={x.artwork} title={x.title} song={x} /> : <SetDateBadge set={x} dp={dp} />}
         <span class="names"><b>{x.title}</b><span>{kind === 'song' ? (x.artist || 'Church library') : `${(x.items || []).length} songs`}</span></span>
         {kind === 'song' && x.key && <span class="keytag">{x.key}</span>}
         <button class="main" onClick={() => {
@@ -613,6 +733,10 @@ function Messages({ cur }) {
   const saveEdit = attempt(async m => {
     const text = editText.trim();
     if (!text) return;
+    if (!canEditChatMessage(m, u?.uid)) {
+      setEditingId(null);
+      return toast('Messages can only be edited within 15 minutes of sending.', true);
+    }
     await db.update(`teams/${cur}/messages/${m.id}`, { text: text.slice(0, 4000), editedAt: Date.now() });
     setEditingId(null);
     setEditText('');
@@ -648,10 +772,11 @@ function Messages({ cur }) {
       <IconBtn n="search" label="Search messages" aria-pressed={showSearch} onClick={() => { setShowSearch(s => !s); if (showSearch) setSearchQ(''); }} />
     </div>
     {showSearch && <label class="searchbox chat-search"><Icon n="search" /><input autoFocus type="search" placeholder="Search chat messages…" value={searchQ} onInput={e => setSearchQ(e.target.value)} />{searchQ && <IconBtn n="x" label="Clear search" onClick={() => setSearchQ('')} />}</label>}
+    <SundayNotesCard teamId={cur} canEdit={canPin} />
     {pinnedMsgs.length > 0 && filter === 'all' && !searchQ && (
       <div class="pinned-bar">
         <button class="pinned-head" onClick={() => setPinOpen(o => !o)}>
-          <span>📌 <b>{pinnedMsgs.length} pinned announcement{pinnedMsgs.length > 1 ? 's' : ''}</b></span>
+          <span class="pinned-head-lbl"><Icon n="pin" /> <b>{pinnedMsgs.length} pinned announcement{pinnedMsgs.length > 1 ? 's' : ''}</b></span>
           <Icon n={pinOpen ? 'up' : 'down'} />
         </button>
         {pinOpen && <ul class="pinned-list">{pinnedMsgs.slice(-3).reverse().map(pm => (
@@ -700,7 +825,7 @@ function Messages({ cur }) {
             ) : m.kind === 'card' && m.card ? (
               <Link class="share-card" to={m.card.cardType === 'setlist' ? '/setlists/' + m.card.id : '/songs/' + m.card.id}>
                 {m.card.cardType === 'setlist'
-                  ? <span class="date date-year">{parseDateParts(m.card.date) ? <><small class="d-mon">{parseDateParts(m.card.date).month}</small><b>{parseDateParts(m.card.date).day}</b><small class="d-yr">{parseDateParts(m.card.date).year}</small></> : <Icon n="list" />}</span>
+                  ? <SetDateBadge set={m.card} dp={parseDateParts(m.card.date)} />
                   : <Art title={m.card.title} song={m.card} />}
                 <span class="names"><b>{m.card.title}</b><span>{m.card.sub || (m.card.cardType === 'setlist' ? 'Setlist' : 'Song')}</span></span>
                 {m.card.key && <span class="keytag">{m.card.key}</span>}
@@ -709,13 +834,13 @@ function Messages({ cur }) {
               <p><Rich text={m.text} members={members} /></p>
             )}
             <div class="msg-foot">
-              <time>{m.pinned ? '📌 ' : ''}{new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{m.editedAt ? ' · edited' : ''}</time>
+              <time>{m.pinned ? <span class="msg-pin-ic" aria-label="Pinned"><Icon n="pin" /> </span> : null}{new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{m.editedAt ? ' · edited' : ''}</time>
               <div class="msg-actions">
                 <button class="plain act-btn" title="React" onClick={() => setPickerFor(pickerFor === m.id ? null : m.id)}>☺</button>
-                <button class="plain act-btn" title="Reply" onClick={() => { setReplyTo(m); inputRef.current?.focus(); }}>↩</button>
-                {canPin && <button class="plain act-btn" title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => togglePin(m)}>📌</button>}
-                {m.uid === u.uid && !m.kind && <button class="plain act-btn" title="Edit" onClick={() => { setEditingId(m.id); setEditText(m.text || ''); }}>✎</button>}
-                {(m.uid === u.uid || canPin) && <button class="plain act-btn" title="Delete" aria-label="Delete message" onClick={attempt(async () => { await db.del(`teams/${cur}/messages/${m.id}`); toast('Message deleted', false, attempt(() => { const { id: x, ...r } = m; return db.set(`teams/${cur}/messages/${x}`, r); })); })}>🗑</button>}
+                <button class="plain act-btn" title="Reply" aria-label="Reply" onClick={() => { setReplyTo(m); inputRef.current?.focus(); }}><Icon n="reply" /></button>
+                {canPin && <button class="plain act-btn" title={m.pinned ? 'Unpin' : 'Pin'} aria-label={m.pinned ? 'Unpin' : 'Pin'} onClick={() => togglePin(m)}><Icon n="pin" /></button>}
+                {canEditChatMessage(m, u?.uid) && <button class="plain act-btn" title="Edit (within 15 min)" aria-label="Edit message" onClick={() => { setEditingId(m.id); setEditText(m.text || ''); }}><Icon n="edit" /></button>}
+                {(m.uid === u.uid || canPin) && <button class="plain act-btn" title="Delete" aria-label="Delete message" onClick={attempt(async () => { await db.del(`teams/${cur}/messages/${m.id}`); toast('Message deleted', false, attempt(() => { const { id: x, ...r } = m; return db.set(`teams/${cur}/messages/${x}`, r); })); })}><Icon n="trash" /></button>}
               </div>
             </div>
             {pickerFor === m.id && <div class="react-pop" role="group" aria-label="Pick reaction">{CHAT_REACTIONS.map(em => <button key={em} onClick={() => toggleReaction(m, em)}>{em}</button>)}</div>}
@@ -754,9 +879,56 @@ export function Join({ kind, id, code }) {
   return <div class="page narrow"><h1>Join {kind === 'teams' ? TEAM_NAME : 'this setlist'}</h1><p>You'll join as {u.name}.</p>{err && <p class="bad">{err}</p>}<button class="main" onClick={() => join().catch(e => { console.error(e); setErr('This invite no longer works. Ask for a new link.'); })}>Join</button></div>;
 }
 
+function SundayNotesCard({ teamId, canEdit }) {
+  const u = user.use();
+  const doc = useDoc(u ? `teams/${teamId}/private/sunday` : null);
+  const [editing, setEditing] = useState(false);
+  const [rehearsal, setRehearsal] = useState(''), [dress, setDress] = useState(''), [notes, setNotes] = useState('');
+  const openEdit = () => {
+    setRehearsal(doc?.rehearsalTime || '');
+    setDress(doc?.dressCode || '');
+    setNotes(doc?.keyNotes || '');
+    setEditing(true);
+  };
+  const save = attempt(async e => {
+    e.preventDefault();
+    await db.set(`teams/${teamId}/private/sunday`, {
+      rehearsalTime: rehearsal.trim(),
+      dressCode: dress.trim(),
+      keyNotes: notes.trim(),
+      updatedAt: Date.now(),
+      updatedBy: u?.name || 'Leader',
+    }, { merge: true });
+    setEditing(false);
+    toast('Sunday Notes updated');
+  });
+  const hasAny = doc && (doc.rehearsalTime || doc.dressCode || doc.keyNotes);
+  if (!hasAny && !canEdit) return null;
+  return <div class="sunday-notes-card">
+    <div class="sunday-notes-head">
+      <b><Icon n="pin" /> This Sunday</b>
+      {canEdit && <button type="button" class="plain" onClick={openEdit}>{hasAny ? 'Edit' : 'Add notes'}</button>}
+    </div>
+    {hasAny ? <div class="sunday-notes-body">
+      {doc.rehearsalTime && <span><b>Rehearsal:</b> {doc.rehearsalTime}</span>}
+      {doc.dressCode && <span><b>Dress code:</b> {doc.dressCode}</span>}
+      {doc.keyNotes && <span><b>Notes:</b> {doc.keyNotes}</span>}
+    </div> : <small class="quiet">Leaders can pin rehearsal time, dress code, and key reminders here.</small>}
+    {editing && <Modal title="This Sunday Notes" onClose={() => setEditing(false)}>
+      <form onSubmit={save}>
+        <Field label="Rehearsal time"><input value={rehearsal} onInput={e => setRehearsal(e.target.value)} placeholder="e.g. Saturday 4:00 PM / Sunday 8:00 AM" /></Field>
+        <Field label="Dress code"><input value={dress} onInput={e => setDress(e.target.value)} placeholder="e.g. White top, dark jeans" /></Field>
+        <Field label="Key notes"><textarea rows="3" value={notes} onInput={e => setNotes(e.target.value)} placeholder="Transition reminders, communion cues, etc." /></Field>
+        <footer><button type="button" onClick={() => setEditing(false)}>Cancel</button><button class="main">Save notes</button></footer>
+      </form>
+    </Modal>}
+  </div>;
+}
+
 /* ---------- account and tools ---------- */
 export function Settings({ onClose }) {
-  const u = user.use(), p = prefs.use(), [tab, setTab] = useState('you'), [name, setName] = useState(u?.name || ''), [use, setUse] = useState(null), [avail, setAvail] = useState(false), [fb, setFb] = useState(false), [adminOpen, setAdminOpen] = useState(false), pick = useRef(), prefPick = useRef();
+  const u = user.use(), p = prefs.use(), profile = useDoc(u ? `users/${u.uid}/profile/main` : null), [tab, setTab] = useState('you'), [name, setName] = useState(u?.name || ''), [role, setRole] = useState(''), [role2, setRole2] = useState(''), [use, setUse] = useState(null), [fb, setFb] = useState(false), [adminOpen, setAdminOpen] = useState(false), pick = useRef(), prefPick = useRef();
+  useEffect(() => { setName(profile?.name || u?.name || ''); setRole(profile?.role || ''); setRole2(profile?.role2 || ''); }, [profile?.name, profile?.role, profile?.role2, u?.name]);
   const mainTeam = useDoc(u ? 'teams/' + TEAM_ID : null);
   useEffect(() => { if (u && !isLocal) api('/usage').then(setUse).catch(() => {}); }, [u?.uid]);
   const backup = attempt(async () => {
@@ -850,16 +1022,45 @@ export function Settings({ onClose }) {
   });
   return <Modal title="Preferences" onClose={onClose} wide>
     <Tabs label="Preferences" value={tab} onChange={setTab} items={[['you', 'You'], ['playing', 'Playing'], ['storage', 'Storage']]} />
-    {tab === 'you' && <>{u && <form class="field" onSubmit={attempt(async e => { e.preventDefault(); await auth.rename(name.trim() || 'Someone'); toast('Name saved'); })}><span id="yn">Your name</span><span class="row tight"><input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} /><button>Save name</button></span></form>}
+    {tab === 'you' && <>{u && <form class="field profile-merge-form" onSubmit={attempt(async e => {
+      e.preventDefault();
+      const cleanName = name.trim() || u.name || 'Team Member';
+      if (!isLocal && cleanName !== u.name) await auth.rename(cleanName).catch(() => {});
+      await db.set(`users/${u.uid}/profile/main`, { ...(profile || {}), name: cleanName, role: role || '', role2: role2 || '', updatedAt: Date.now() }, { merge: true });
+      await syncDirectory(u, { name: cleanName, role: role || '', role2: role2 || '', appRole: profile?.appRole || 'member' });
+      toast('Profile saved');
+    })}>
+      <span id="yn">Your name & church role</span>
+      <input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} placeholder="Your name" />
+      <div class="prefs-grid2">
+        <select aria-label="Primary role" value={role} onChange={e => setRole(e.target.value)}>
+          <option value="">Primary role…</option>
+          {TEAM_ROLES.map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
+        </select>
+        <select aria-label="Secondary role" value={role2} onChange={e => setRole2(e.target.value)}>
+          <option value="">Secondary (optional)</option>
+          {TEAM_ROLES.filter(([id]) => id !== role).map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
+        </select>
+      </div>
+      <button class="main self">Save profile</button>
+    </form>}
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="slider">App text size <output>{Math.round((p.uiScale ?? 1) * 100)}%</output><input type="range" min="0.85" max="1.3" step="0.05" value={p.uiScale ?? 1} onInput={e => setPref({ uiScale: +e.target.value })} /></label>
-      {u && <button class="self" onClick={() => { onClose(); profileModal.set(true); }}>Edit my role & profile</button>}
-      {u && <button class="self" onClick={() => setAvail(true)}>Can't serve dates</button>}
-      <button class="self" onClick={() => setFb(true)}>Feedback / bug report</button>
-      {u && <button class="self" onClick={() => setAdminOpen(true)}>Super Admin & team roles</button>}
+      <label class="switch"><input type="checkbox" checked={!!p.notificationsEnabled} onChange={async e => {
+        const want = e.target.checked;
+        if (want && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          await Notification.requestPermission().catch(() => {});
+        }
+        setPref({ notificationsEnabled: want });
+        toast(want ? 'Team notifications enabled' : 'Team notifications turned off');
+      }} /><span><b>Team notifications (in-app & browser)</b><small>Alerts for new setlists, team messages, and @mentions while open. Closed-app push requires FCM/VAPID setup.</small></span></label>
+      <div class="prefs-grid2">
+        <button onClick={() => setFb(true)}>Feedback / bug report</button>
+        {u && <button onClick={() => setAdminOpen(true)}>Super Admin & roles</button>}
+        {u && !isLocal && <button onClick={attempt(async () => { await removeSession(u); await auth.signOut(); onClose(); go('/'); })}>Sign out</button>}
+      </div>
       {u && !isLocal && u.verified === false && <div class="hint col"><p>Your email isn't confirmed yet. You can use the app, but sharing backing tracks needs it. Look in your spam folder too.</p><button class="self" onClick={attempt(async () => { await auth.verify(); toast('Confirmation email sent'); })}>Send the email again</button></div>}
-      {u && <ActiveDevicesSection />}
-      {u && !isLocal && <button class="self" onClick={attempt(async () => { await removeSession(u); await auth.signOut(); onClose(); go('/'); })}>Sign out</button>}</>}
+      {u && <ActiveDevicesSection />}</>}
     {tab === 'playing' && <><div class="grid2"><div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div><div class="field"><span>Hear the chords: beats on each</span><Choice label="Beats" value={p.chordBeats} onChange={chordBeats => setPref({ chordBeats })} items={[[1, '1'], [2, '2'], [4, '4']]} /></div></div>
       <label class="slider">Click volume<input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label>
       <label class="switch"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} /><span><b>Scroll with the recording</b><small>Keeps the line being sung in view.</small></span></label>
@@ -878,10 +1079,10 @@ export function Settings({ onClose }) {
       <ChordDirectoriesSetting p={p} />
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The team has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}
-      {u && <div class="field"><span>Church library backup</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-prefs', prefs: prefs.get() }, null, 1)], { type: 'application/json' })); a.download = 'Living Bread Worship preferences.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }}>Export prefs</button><button onClick={() => prefPick.current.click()}>Import prefs</button><input ref={prefPick} hidden type="file" accept=".json" onChange={attempt(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const j = JSON.parse(await f.text()); const clean = validatePrefsBackup(j?.prefs || j); if (!clean || !Object.keys(clean).length) throw new Error('Invalid preferences file.'); setPref(clean); toast('Preferences restored'); })} /></div><small>Backups hold songs, setlists, words, and chords (not backing tracks).</small></div>}
+      {u && <div class="field"><span>Church library backup</span><div class="prefs-grid2"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-prefs', prefs: prefs.get() }, null, 1)], { type: 'application/json' })); a.download = 'Living Bread Worship preferences.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }}>Export prefs</button><button onClick={() => prefPick.current.click()}>Import prefs</button></div><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /><input ref={prefPick} hidden type="file" accept=".json" onChange={attempt(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const j = JSON.parse(await f.text()); const clean = validatePrefsBackup(j?.prefs || j); if (!clean || !Object.keys(clean).length) throw new Error('Invalid preferences file.'); setPref(clean); toast('Preferences restored'); })} /><small>Backups hold songs, setlists, words, and chords (not backing tracks).</small></div>}
       <CompanionSettings />
-      <div class="field"><span>This device</span><div class="row"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
-  {avail && <AvailabilityPanel onClose={() => setAvail(false)} />}{fb && <FeedbackModal onClose={() => setFb(false)} />}{adminOpen && <AdminPanel teams={mainTeam ? [mainTeam] : []} onClose={() => setAdminOpen(false)} />}</Modal>;
+      <div class="field"><span>This device</span><div class="prefs-grid2"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
+  {fb && <FeedbackModal onClose={() => setFb(false)} />}{adminOpen && <AdminPanel teams={mainTeam ? [mainTeam] : []} onClose={() => setAdminOpen(false)} />}</Modal>;
 }
 
 function CompanionSettings() {

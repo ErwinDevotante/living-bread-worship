@@ -7,6 +7,8 @@ export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 // Whether the server can really be reached. Being on Wi-Fi isn't enough.
 const heard = new Set(); let reachable = navigator.onLine;
 export const net = { get: () => reachable, set(v) { if (v === reachable) return; reachable = v; heard.forEach(f => f(v)); }, on(f) { heard.add(f); return () => heard.delete(f); } };
+const syncHeard = new Set(); let lastSyncAt = 0;
+export const lastSynced = { get: () => lastSyncAt, set(v) { const ts = v || Date.now(); if (ts <= lastSyncAt) return; lastSyncAt = ts; syncHeard.forEach(f => f(ts)); }, on(f) { syncHeard.add(f); return () => syncHeard.delete(f); } };
 addEventListener('online', () => net.set(true)); addEventListener('offline', () => net.set(false));
 
 let impl;

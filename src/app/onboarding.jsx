@@ -60,7 +60,6 @@ export function ProfileSetup({ profile, editing = false, onDone }) {
         role,
         role2: role2 || '',
         appRole: profile?.appRole || 'member',
-        awayDates: Array.isArray(profile?.awayDates) ? profile.awayDates : [],
       });
       if (role === 'vocals' || role === 'lyrics') {
         setPref({ instrument: 'all' });

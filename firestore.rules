@@ -168,8 +168,8 @@ service cloud.firestore {
           && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000);
         allow delete: if signedIn() && (resource.data.uid == me() || isAppLeader(me()));
         allow update: if signedIn() && (
-          // Author edits own message text
-          (resource.data.uid == me() && changed().hasOnly(['text', 'editedAt']))
+          // Author edits own message text within 15 minutes
+          (resource.data.uid == me() && changed().hasOnly(['text', 'editedAt']) && request.time.toMillis() - resource.data.at <= 900000)
           // Any team member reacts or votes on polls
           || changed().hasOnly(['reactions'])
           || changed().hasOnly(['poll'])

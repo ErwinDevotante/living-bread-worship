@@ -143,16 +143,17 @@ function Wave({ track, onSeek }) {
 }
 
 /* ---------- the song view, used by song pages and setlists ---------- */
-export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSplit, onKey, live, title, sub, back, menu = [], action, note, next }) {
+export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSplit, onKey, live, title, sub, back, menu = [], action, note, next, medley, origKey }) {
   const p = prefs.use();
   useTick(engine, ['state', 'load']);
   // One service can play the parts in its own order. The recording is matched to that order.
   const written = useMemo(() => M.parseChart(song.chart), [song.chart]), chart = useMemo(() => arrange(written, song.order), [written, song.order]), track = useMemo(() => fitTrack(recorded, written, song.order), [recorded, written, song.order]);
   const baseKey = song.key || chart.meta.key || M.guessKey(chart) || 'C';
+  const origDisplayKey = origKey || song.origKey || '';
   const capoKey = `livingbread:capo:${song.songId || song.id}`;
   const [key, setKey] = useState(baseKey), [capo, setCapoState] = useState(() => { const saved = localStorage.getItem(capoKey); return saved != null ? +saved : (+song.capo || 0); });
   const setCapo = v => { setCapoState(v); try { localStorage.setItem(capoKey, String(v)); } catch {} };
-  const [touchLock, setTouchLock] = useState(false), [abLoop, setAbLoop] = useState({ a: null, b: null });
+  const [touchLock, setTouchLock] = useState(false), [abLoop, setAbLoop] = useState({ a: null, b: null }), [scrollPaused, setScrollPaused] = useState(false);
   const appRole = useAppRole();
   const canControlAudio = isLeaderOrAdmin(appRole);
   const ready = !!track?.stems && Object.keys(track.stems).length > 0;
@@ -163,6 +164,19 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const [hearing, setHearing] = useState(null), [rate, setRate] = useState(1), [tuning, setTuning] = useState(0);
   const u = user.use(), noteId = song.songId || song.id, mine = useDoc(u && noteId ? `users/${u.uid}/notes/${noteId}` : null), [writing, setWriting] = useState(null), [whisperText, setWhisperText] = useState(''), score = useRef();
   const strumming = useRef(null), loopAt = useRef(null), starting = useRef(null), ear = useRef(null), touched = useRef(0), wide = useMedia('(min-width: 1061px)');
+  const viewKey = `livingbread:view:${u?.uid || 'local'}`;
+  const applyStagePreset = preset => {
+    const patch = preset === 'singer' ? { notation: 'hidden', instrument: 'vocals' } : preset === 'numbers' ? { notation: 'numbers', instrument: 'all' } : { notation: 'letters', instrument: 'all' };
+    setPref(patch);
+    try { localStorage.setItem(viewKey, preset); } catch {}
+  };
+  useEffect(() => {
+    if (!u?.uid) return;
+    try {
+      const saved = localStorage.getItem(viewKey);
+      if (saved === 'singer' && p.notation !== 'hidden') setPref({ notation: 'hidden', instrument: 'vocals' });
+    } catch {}
+  }, [u?.uid]);
   const shift = M.semitonesBetween(baseKey, key);
   const bpm = track?.bpm || +song.bpm || +chart.meta.tempo || 100, beats = +song.beats || 4;
   const loaded = ready && engine.id === track.id && engine.stems.length > 0;
@@ -179,8 +193,35 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   useEffect(() => { if (ready) setMode(m => (m === 'scroll' ? 'track' : m)); else setMode(m => (m === 'track' ? 'scroll' : m)); }, [ready]);
   useEffect(() => { let l, gone; const req = () => navigator.wakeLock?.request('screen').then(x => { gone ? x.release() : l = x; }).catch(() => {}); req(); const vis = () => document.visibilityState === 'visible' && req(); document.addEventListener('visibilitychange', vis); return () => { gone = true; l?.release().catch(() => {}); document.removeEventListener('visibilitychange', vis); }; }, []);
   useEffect(() => { const f = () => { if (next && p.autoNext) next.go(); }; engine.addEventListener('ended', f); return () => engine.removeEventListener('ended', f); }, [next?.title, p.autoNext]);
-  // Reading ahead by hand? Leave the page alone for a few seconds.
-  useEffect(() => { const f = e => { if (!e.target.closest?.('.desk,dialog')) touched.current = Date.now(); }, o = { passive: true }; addEventListener('wheel', f, o); addEventListener('touchmove', f, o); return () => { removeEventListener('wheel', f); removeEventListener('touchmove', f); }; }, []);
+  // Reading ahead by hand? Pause auto-scroll gracefully so the screen doesn't fight you.
+  useEffect(() => {
+    const f = e => {
+      if (e.target.closest?.('.desk,dialog')) return;
+      touched.current = Date.now();
+      if (scrolling) { setScrolling(false); setScrollPaused(true); }
+    };
+    const o = { passive: true };
+    addEventListener('wheel', f, o); addEventListener('touchmove', f, o);
+    return () => { removeEventListener('wheel', f); removeEventListener('touchmove', f); };
+  }, [scrolling]);
+
+  // Foot-pedal & Bluetooth page-turner keyboard support (PageUp/PageDown/ArrowLeft/ArrowRight/Enter).
+  useEffect(() => {
+    const onKey = e => {
+      if (e.target?.closest?.('input,textarea,select,button') || document.querySelector('dialog[open]')) return;
+      if (e.key === 'PageDown' || e.key === 'ArrowRight' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+        e.preventDefault();
+        if (mode === 'scroll') scrollBy({ top: Math.round(innerHeight * 0.68), behavior: ease() });
+        else goSection(section + 1);
+      } else if (e.key === 'PageUp' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (mode === 'scroll') scrollBy({ top: -Math.round(innerHeight * 0.68), behavior: ease() });
+        else goSection(section - 1);
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [mode, section, chart.sections.length]);
 
   // The pad keeps sounding from one song to the next and moves to the new key.
   useEffect(() => { pad.stay(); return () => pad.leave(); }, []);
@@ -212,13 +253,16 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
     const t = engine.playing && setInterval(sync, 80);
     return () => { engine.removeEventListener('state', sync); clearInterval(t); };
   }, [mode, loaded, engine.playing, track?.sections, track?.cues, p.follow, wide]);
-  // Auto-scroll. One screen of music at 1x takes about as long as it would to play.
+  // Smart Auto-scroll: calibrated to real song duration when available, otherwise BPM + lines.
   useEffect(() => {
     if (!scrolling) return;
+    setScrollPaused(false);
     let r, last = performance.now(), y = scrollY;
     const lines = chart.sections.reduce((a, s) => a + s.lines.length, 0) || 1, el = document.querySelector('.chart');
     if (!el) return setScrolling(false);
-    const base = el.offsetHeight / (lines * 2 * beats * (60 / bpm));
+    const totalScrollable = Math.max(200, el.offsetHeight - innerHeight * 0.45);
+    const estSeconds = Number(song.duration) > 30 ? Number(song.duration) : Math.max(60, lines * 2 * beats * (60 / bpm));
+    const base = totalScrollable / estSeconds;
     const f = now => {
       y += (Math.min(now - last, 200) / 1000) * base * speed; last = now;
       if (Math.abs(scrollY - y) > 60) y = scrollY; // moved by hand
@@ -229,7 +273,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       r = requestAnimationFrame(f);
     };
     r = requestAnimationFrame(f); return () => cancelAnimationFrame(r);
-  }, [scrolling, speed, bpm]);
+  }, [scrolling, speed, bpm, song.duration]);
 
   async function load() {
     if (loaded) return true;
@@ -449,8 +493,8 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
         {(abLoop.a != null || abLoop.b != null) && <button class="plain" onClick={() => { setAbLoop({ a: null, b: null }); engine.setLoop(null); setLooping(false); }}>Clear A–B</button>}
       </div>}
 </> : loading != null && <div class="loadline"><progress value={loading} aria-label="Loading the track" /><span>Loading</span></div>)}
-      {mode === 'scroll' && <label class="slider">Speed<input type="range" min="0.25" max="3" step="0.05" value={speed} onInput={e => setSpeed(+e.target.value)} /><output>{speed.toFixed(2)}x</output></label>}
-      <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
+      {mode === 'scroll' && <div class="scroll-speed-bar"><label class="slider">Speed<input type="range" min="0.25" max="3" step="0.05" value={speed} onInput={e => setSpeed(+e.target.value)} /><output>{speed.toFixed(2)}x</output></label><div class="step"><div><button type="button" aria-label="Slower scroll" onClick={() => setSpeed(s => Math.max(0.25, +(s - 0.1).toFixed(2)))}>−</button><button type="button" aria-label="Faster scroll" onClick={() => setSpeed(s => Math.min(3, +(s + 0.1).toFixed(2)))}>+</button></div></div></div>}
+      <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); setScrollPaused(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
     </>}{padRow}</>;
   return <article class="song">
@@ -458,12 +502,21 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
     {stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
-      <button aria-pressed={showCues} onClick={() => setPref({ showTeamCues: !showCues })} title="Show or hide team & stage cues"><Icon n="note" />Cues</button>
-      {setId && <button onClick={() => setOpen('whisper')} title="Send a silent note to Tech Booth"><Icon n="tv" />Booth</button>}
-      <button aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button>
-      <button onClick={() => setOpen('view')}><Icon n="view" />Display</button>{action}
-      <Menu items={[...menu, ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]]} /></header>
+      <button class="songhead-sec" aria-pressed={showCues} onClick={() => setPref({ showTeamCues: !showCues })} title="Show or hide team & stage cues"><Icon n="note" />Cues</button>
+      {setId && <button class="songhead-sec" onClick={() => setOpen('whisper')} title="Send a silent note to Tech Booth"><Icon n="tv" />Booth</button>}
+      <button class="songhead-sec" aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button>
+      <button class="songhead-sec" onClick={() => setOpen('view')}><Icon n="view" />Display</button>{action}
+      <Menu items={[...menu, ['note', showCues ? 'Hide cues' : 'Show cues', () => setPref({ showTeamCues: !showCues })], setId && ['tv', 'Whisper to Booth', () => setOpen('whisper')], [touchLock ? 'unlock' : 'lock', touchLock ? 'Unlock screen' : 'Lock screen', () => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }], ['view', 'Display settings', () => setOpen('view')], ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]].filter(Boolean)} /></header>
     <div class={'score' + (touchLock ? ' touch-locked' : '')} ref={score}>
+      <div class="stage-meta-strip noprint">
+        <div class="chips" role="group" aria-label="View preset">
+          <button type="button" class={p.notation === 'hidden' ? 'on' : ''} onClick={() => applyStagePreset('singer')}>Lyrics</button>
+          <button type="button" class={p.notation !== 'hidden' && p.notation !== 'numbers' ? 'on' : ''} onClick={() => applyStagePreset('player')}>Chords</button>
+          <button type="button" class={p.notation === 'numbers' ? 'on' : ''} onClick={() => applyStagePreset('numbers')}>1–4–5</button>
+        </div>
+        {origDisplayKey && origDisplayKey !== key && <span class="orig-key-chip">Team: <b>{key}</b> (Orig: {origDisplayKey})</span>}
+        {scrollPaused && mode === 'scroll' && <button type="button" class="scroll-resume-chip" onClick={() => { setScrollPaused(false); setScrolling(true); }}>Scroll paused · Tap to resume</button>}
+      </div>
       {key !== baseKey && <p class="cue keyed"><span>Shown in {key} ({vocalComfortBadge(shift)}). Original: {baseKey}.</span><button onClick={() => setKey(baseKey)}>Back to {baseKey}</button>{onKey && <button onClick={attempt(() => onKey(key, shift))}>Save in {key}</button>}</p>}
       {showCues && (song.teamCue || canEdit || live?.leading || canControlAudio) && (
         <div class="unified-cues noprint">
@@ -485,7 +538,13 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       {chart.sections.length
         ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} collapseRepeats={!!p.collapseRepeats} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
         : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'Only owners, Leaders, and Super Admins can edit this song.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
-      {next && <button class="nextsong" onClick={next.go}><span>Next song</span><b>{next.title}</b><Icon n="next" /></button>}
+      {medley && next && (
+        <div class="medley-strip noprint">
+          <div><b>↷ Seamless Medley into {next.title}</b>{medley.nextKey && <span class="keytag">{medley.nextKey}</span>}{medley.pivot && <small>{medley.pivot}</small>}</div>
+          <button type="button" class="main" onClick={next.go}>Next →</button>
+        </div>
+      )}
+      {next && !medley && <button class="nextsong" onClick={next.go}><span>Next song</span><b>{next.title}</b><Icon n="next" /></button>}
     </div>
 
     {wide ? <aside class="desk" aria-label="Player">{player}{deep}</aside> : <aside class="desk bar" aria-label="Player">
@@ -496,7 +555,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
         {mode !== 'video' && <><BeatLights beats={beats} /><IconBtn n="click" label="Click" aria-pressed={clicking} onClick={toggleClick} /></>}
         <IconBtn n="up" label="Open the player" onClick={() => setSheet(true)} /></div>
       {mode === 'track' && loaded && <Wave track={track} onSeek={seek} />}
-      {mode === 'scroll' && <input class="speed" type="range" min="0.25" max="3" step="0.05" value={speed} aria-label="Scroll speed" onInput={e => setSpeed(+e.target.value)} />}</aside>}
+      {mode === 'scroll' && <div class="scroll-mini"><button type="button" aria-label="Slower" onClick={() => setSpeed(s => Math.max(0.25, +(s - 0.1).toFixed(2)))}>−</button><input class="speed" type="range" min="0.25" max="3" step="0.05" value={speed} aria-label="Scroll speed" onInput={e => setSpeed(+e.target.value)} /><button type="button" aria-label="Faster" onClick={() => setSpeed(s => Math.min(3, +(s + 0.1).toFixed(2)))}>+</button></div>}</aside>}
     {sheet && !wide && <Modal title="Player" onClose={() => setSheet(false)} wide class="deskmodal">{player}{deep}</Modal>}
 
     {open === 'view' && <Modal title="Display & Stage View" onClose={() => setOpen(null)}>

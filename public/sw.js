@@ -10,3 +10,12 @@ self.addEventListener('fetch', e => {
   if (page || FILES.includes(key)) return e.respondWith(caches.open(SHELL).then(c => c.match(key)).then(r => r || fetch(e.request)));
   e.respondWith(fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(SHELL).then(x => x.put(e.request, c)); } return r; }).catch(async () => (await caches.match(e.request)) || Response.error()));
 });
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = e.notification.data?.url || '/';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const win = list.find(c => c.url.startsWith(self.location.origin) && 'focus' in c);
+    if (win) { win.navigate(url).catch(() => {}); return win.focus(); }
+    return self.clients.openWindow(url);
+  }));
+});

@@ -21,6 +21,21 @@ export function rootOf(k) {
   return m ? NOTE_SEMI[m[1]] ?? null : null;
 }
 
+export const CHAT_EDIT_WINDOW_MS = 15 * 60 * 1000;
+export function canEditChatMessage(msg, uid, now = Date.now()) {
+  if (!msg || !uid || msg.uid !== uid || msg.kind) return false;
+  const at = Number(msg.at || 0);
+  return at > 0 && now - at <= CHAT_EDIT_WINDOW_MS;
+}
+
+export function splitMedleyParts(title = '') {
+  const parts = String(title || '')
+    .split(/\s*[/|]\s*|\s+\+\s+/)
+    .map(p => p.replace(/\([^)]*\)/g, '').trim())
+    .filter(p => p.length >= 2);
+  return parts.length >= 2 ? parts : [];
+}
+
 export function formatSetlistChat(set, origin = (globalThis.location?.origin || '')) {
   const items = set?.items || [];
   const dateText = set?.dateLabel || set?.date || '';
@@ -30,8 +45,9 @@ export function formatSetlistChat(set, origin = (globalThis.location?.origin || 
     '',
     ...items.map((i, idx) => {
       const meta = [i.artist, i.key && `Key: ${i.key}`, i.bpm && `${i.bpm} BPM`, i.leads && `Lead: ${i.leads}`].filter(Boolean).join(' · ');
+      const medley = i.medleyNext ? ' ↷' : '';
       const note = i.note ? ` — ${i.note}` : '';
-      return `${idx + 1}. ${i.title}${meta ? ` (${meta})` : ''}${note}`;
+      return `${idx + 1}. ${i.title}${meta ? ` (${meta})` : ''}${medley}${note}`;
     }),
   ];
   const roster = set?.roster || [];
@@ -208,11 +224,14 @@ function localTodayStr() {
 }
 export function restedSongs(songs = [], sets = [], days = 90, todayStr = localTodayStr()) {
   const last = {};
+  const byId = new Map((songs || []).map(s => [s.id, s]));
+  const mark = (id, date) => { if (id && (!last[id] || date > last[id])) last[id] = date; };
   for (const st of sets) {
     if (!st.date || st.date > todayStr) continue;
     for (const it of st.items || []) {
-      const id = it.songId;
-      if (id && (!last[id] || st.date > last[id])) last[id] = st.date;
+      mark(it.songId, st.date);
+      const linked = Array.isArray(it.medleyIds) ? it.medleyIds : (Array.isArray(byId.get(it.songId)?.medleyIds) ? byId.get(it.songId).medleyIds : []);
+      for (const mid of linked) mark(mid, st.date);
     }
   }
   const cutoff = new Date(todayStr + 'T12:00');
@@ -247,7 +266,7 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'showMemo', 'showVoiceMemo', 'extraChordSites', 'chordDirectories',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'showMemo', 'showVoiceMemo', 'notificationsEnabled', 'extraChordSites', 'chordDirectories',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];
@@ -372,8 +391,16 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.2.0';
 export const APP_CHANGELOG = [
+  ['v2.2.0', 'QoL polish, JLBC Worship Team hub, chat overhaul, stage upgrades & notifications', [
+    'Fixed flashing "You\'re offline" banner during page navigation by debouncing empty cached snapshot checks and tracking real server sync state',
+    'Renamed team hub to JLBC Worship Team, removed Invite from /team header, removed availability/away dates across the app, and cleaned up Preferences into 2-column grids with merged role selection',
+    'Overhauled Team Chat with right/left message alignment, pinned Sunday Notes card (editable by Leaders & Super Admins), safe-area composer, and a 15-minute edit window enforced in UI and Firestore rules',
+    'Added opt-in in-app and Web Notifications for new setlists, team messages, and @mentions with service worker click routing',
+    'Added bottom-middle + chooser (Add a Song / Add a Setlist), fixed phone top-right header spacing, tightened footer padding, and updated "Made by Tulpho🤖"',
+    'Upgraded Stage View & Setlists: calibrated auto-scroll with pause-on-touch and –/+ speed buttons, seamless medley links with pivot chords, quick instrument presets, Bluetooth pedal keys, Original vs Team key badge, Stage Mode phone lock, Tagalog/English/Taglish + missing-chart filters, Bulk Edit mode, Split Medley linker, Recently Rested picker tab, drag-to-reorder Undo toast, and Home last-synced pull-to-refresh',
+  ]],
   ['v2.1.0', 'Global Tech Booth homepage, Sunday auto-naming, library setlist sync, companion launchers & audio memo toggle', [
     'Added global Tech Booth homepage (/booth) with active setlist switcher, instant service launch tiles, digital sanctuary clock & elapsed/target timers, countdown presets, ministry quick-overlays, and auto-advance announcement loop',
     'Added automatic Sunday setlist naming ("Worship Service Lineup") with smart event preservation and inline manual name editing per setlist',
@@ -381,6 +408,13 @@ export const APP_CHANGELOG = [
     'Expanded Tagalog & English keyword detection to 20 worship themes with blended pastel SVG thumbnail generation on setlist cards',
     'Added downloadable Church Companion launchers (.command for Mac, .bat for Windows) with LAN auto-discovery and CORS support for seamless YouTube M4A audio capture',
     'Added option in Preferences to toggle Voice Memo recorder visibility, improved multi-device same-user Live takeover, and streamlined setlists with top Add/New song controls',
+  ]],
+  ['v2.0.0', 'UVR-speed stems, sanctuary drone pads, Tech Booth overhaul, chord directories & YouTube M4A capture', [
+    'Added fast 2-stem MDX-Net AI (uvr2), mobile-safe quantized 2-stem AI (uvr_lite) with automatic Phone Lite fallback, chunk overlap selector, deferred AI lyric sync, and optional Cloud GPU proxy (/api/split-cloud)',
+    'Upgraded organic sanctuary drone pads with multi-LFO drift, stereo chorus, and smooth S-curve swells; restricted Pads & Mixer controls to Leaders & Super Admins; unified Stage + Team cues; and added bidirectional Stage ↔ Tech Booth silent whispers',
+    'Unified /booth and /remote under the church color theme, rebuilt Tech Booth into a 100dvh 3-column workspace, fixed slide overlap, added dynamic --fit-px projector text sizing, and strictly isolated whispers away from /show and /obs',
+    'Fixed Firestore teams/main self-enrollment for all registered members, streamlined Setlist shortcuts, fixed chart booklet & chat exports, and applied Smart Title Case to artists',
+    'Replaced music platform search with live Chord Directories auto-search + 1-click chart auto-fill, added YouTube 128 kbps M4A capture, and added detailed completeness scoring + Recommended to keep on duplicates',
   ]],
   ['v1.9.0', 'Tech Booth, OBS lower-third, Phone QR remote, XML Bible & stage whispers', [
     'Added dedicated Tech Booth console (/booth), zero-UI fullscreen projector display (/show), transparent OBS lower-third overlay (/obs), and PIN-protected Phone QR remote (/remote)',
