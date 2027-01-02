@@ -162,7 +162,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const [loading, setLoading] = useState(null), [section, setSection] = useState(0), [line, setLine] = useState(null), [chord, setChord] = useState(null), [sounding, setSounding] = useState(null);
   const [scrolling, setScrolling] = useState(false), [speed, setSpeed] = useState(1), [looping, setLooping] = useState(false), [climb, setClimb] = useState(false), [clicking, setClicking] = useState(click.on), [counting, setCounting] = useState(false);
   const [hearing, setHearing] = useState(null), [rate, setRate] = useState(1), [tuning, setTuning] = useState(0);
-  const u = user.use(), noteId = song.songId || song.id, mine = useDoc(u && noteId ? `users/${u.uid}/notes/${noteId}` : null), [writing, setWriting] = useState(null), [whisperText, setWhisperText] = useState(''), score = useRef();
+  const u = user.use(), profile = useDoc(u ? `users/${u.uid}/profile/main` : null), noteId = song.songId || song.id, mine = useDoc(u && noteId ? `users/${u.uid}/notes/${noteId}` : null), [writing, setWriting] = useState(null), [whisperText, setWhisperText] = useState(''), score = useRef();
   const strumming = useRef(null), loopAt = useRef(null), starting = useRef(null), ear = useRef(null), touched = useRef(0), wide = useMedia('(min-width: 1061px)');
   const viewKey = `livingbread:view:${u?.uid || 'local'}`;
   const applyStagePreset = preset => {
@@ -174,9 +174,15 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
     if (!u?.uid) return;
     try {
       const saved = localStorage.getItem(viewKey);
-      if (saved === 'singer' && p.notation !== 'hidden') setPref({ notation: 'hidden', instrument: 'vocals' });
+      if (saved === 'singer' && p.notation !== 'hidden') { setPref({ notation: 'hidden', instrument: 'vocals' }); return; }
+      if (saved === 'player' && p.notation === 'hidden') { setPref({ notation: 'letters', instrument: 'all' }); return; }
+      if (!saved && p.autoRoleView !== false && profile?.role) {
+        const isSinger = ['vocals', 'lyrics'].includes(profile.role);
+        if (isSinger && p.notation !== 'hidden') setPref({ notation: 'hidden', instrument: 'vocals' });
+        else if (!isSinger && p.notation === 'hidden') setPref({ notation: 'letters', instrument: 'all' });
+      }
     } catch {}
-  }, [u?.uid]);
+  }, [u?.uid, profile?.role, p.autoRoleView]);
   const shift = M.semitonesBetween(baseKey, key);
   const bpm = track?.bpm || +song.bpm || +chart.meta.tempo || 100, beats = +song.beats || 4;
   const loaded = ready && engine.id === track.id && engine.stems.length > 0;
@@ -512,7 +518,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
         <div class="chips" role="group" aria-label="View preset">
           <button type="button" class={p.notation === 'hidden' ? 'on' : ''} onClick={() => applyStagePreset('singer')}>Lyrics</button>
           <button type="button" class={p.notation !== 'hidden' && p.notation !== 'numbers' ? 'on' : ''} onClick={() => applyStagePreset('player')}>Chords</button>
-          <button type="button" class={p.notation === 'numbers' ? 'on' : ''} onClick={() => applyStagePreset('numbers')}>1–4–5</button>
+          {p.showNashville && <button type="button" class={p.notation === 'numbers' ? 'on' : ''} onClick={() => applyStagePreset('numbers')}>1–4–5</button>}
         </div>
         {origDisplayKey && origDisplayKey !== key && <span class="orig-key-chip">Team: <b>{key}</b> (Orig: {origDisplayKey})</span>}
         {scrollPaused && mode === 'scroll' && <button type="button" class="scroll-resume-chip" onClick={() => { setScrollPaused(false); setScrolling(true); }}>Scroll paused · Tap to resume</button>}
@@ -560,7 +566,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
 
     {open === 'view' && <Modal title="Display & Stage View" onClose={() => setOpen(null)}>
       <div class="field"><span>I play</span><Choice label="I play" value={p.instrument} onChange={instrument => setPref({ instrument })} items={M.INSTRUMENTS.map(i => [i, i === 'all' ? 'Everything' : cap(i)])} /></div>
-      <div class="field"><span>Chords (tap any chord in chart for diagram)</span><Choice label="Chords" value={p.notation} onChange={notation => setPref({ notation })} items={[['letters', 'Letters'], ['numbers', 'Numbers'], ['hidden', 'Words only']]} /></div>
+      <div class="field"><span>Chords (tap any chord in chart for diagram)</span><Choice label="Chords" value={p.notation} onChange={notation => setPref({ notation })} items={[['letters', 'Letters'], ...(p.showNashville ? [['numbers', 'Numbers']] : []), ['hidden', 'Words only']]} /></div>
       <div class="grid2"><div class="field"><span>Text size</span><div class="step"><div><button aria-label="Smaller text" onClick={() => setPref({ font: Math.max(12, p.font - 1) })}>-</button><output>{p.font}</output><button aria-label="Larger text" onClick={() => setPref({ font: Math.min(44, p.font + 1) })}>+</button></div></div></div>
         <label class="field"><span>Capo</span><select value={capo} onChange={e => setCapo(+e.target.value)}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i ? `Fret ${i}` : 'No capo'}</option>)}</select></label>
         <div class="field"><span>Layout</span><Choice label="Layout" value={p.columns} onChange={columns => setPref({ columns })} items={[[1, 'One column'], [2, 'Two']]} /></div>
@@ -569,7 +575,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       <label class="check"><input type="checkbox" checked={showCues} onChange={e => setPref({ showTeamCues: e.target.checked })} />Show Team & Stage Cues bar</label>
       <label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label>
       {tip && tip.saves > 0.8 && tip.capo !== capo && <div class="hint row spread"><span>Capo {tip.capo} is easier on guitar: {tip.shapes.slice(0, 5).join(', ')}.</span><button onClick={() => setCapo(tip.capo)}>Use capo {tip.capo}</button></div>}
-      <footer><button class="main" onClick={() => setOpen(null)}>Done</button></footer></Modal>}
+      <footer><button type="button" onClick={() => { setOpen(null); panel.set('settings'); }}>All display settings</button><button class="main" onClick={() => setOpen(null)}>Done</button></footer></Modal>}
     {open === 'whisper' && setId && <Modal title="Whisper to Tech Booth" onClose={() => setOpen(null)}>
       <p class="quiet">Appears only on the Tech Booth operator screen — never on the Projector or OBS stream.</p>
       <div class="chips" style="margin:8px 0 12px">{STAGE_WHISPER_PRESETS.map(txt => <button key={txt} type="button" onClick={() => sendToBooth(txt)}>{txt}</button>)}</div>

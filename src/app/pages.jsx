@@ -42,13 +42,13 @@ export function Home() {
   const soon = sets.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)), next = soon[0], items = next?.items || [], late = partOfDay();
   const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const syncLabel = syncedAt ? `Synced ${new Date(syncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : (isLocal ? 'Local offline mode' : 'Ready');
-  return <div class="page home" onTouchStart={e => { pullStart.current = scrollY === 0 && e.touches.length === 1 ? e.touches[0].clientY : 0; }} onTouchEnd={e => { if (pullStart.current && e.changedTouches[0].clientY - pullStart.current > 85) doRefresh(); pullStart.current = 0; }}><div class="titlebar"><div class="home-greet"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button type="button" class="sync-pill" onClick={doRefresh} disabled={refreshing} aria-label="Refresh sync"><Icon n="refresh" /><span>{refreshing ? 'Syncing…' : syncLabel}</span></button></div><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
+  return <div class="page home" onTouchStart={e => { pullStart.current = scrollY === 0 && e.touches.length === 1 ? e.touches[0].clientY : 0; }} onTouchEnd={e => { if (pullStart.current && e.changedTouches[0].clientY - pullStart.current > 85) doRefresh(); pullStart.current = 0; }}><div class="titlebar"><div class="home-greet"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button type="button" class="sync-pill" onClick={doRefresh} disabled={refreshing} aria-label="Refresh sync"><Icon n="refresh" /><span>{refreshing ? 'Syncing…' : syncLabel}</span></button>{items.length > 0 && <button type="button" class={'offline-mini-btn' + (kept[next.id] ? ' saved' : '')} onClick={() => setSaving(true)} title={kept[next.id] ? 'Saved offline — works with no internet' : 'Save this service offline'} aria-label={kept[next.id] ? 'Saved offline' : 'Save offline'}><Icon n={kept[next.id] ? 'saved' : 'download'} /></button>}</div><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
     <LiveBanner sets={sets} />
     <section class={'service ' + late}><Sky at={late} />
       <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
       {items.length > 0 && <ol class="hymnboard" aria-label="Songs for this service">{items.slice(0, items.length > 6 ? 5 : 6).map((i, n) => <li key={i.id}><Link to={`/perform/${next.id}/${i.id}`}><i>{n + 1}</i><b>{i.title}</b><span>{i.key || '?'}</span></Link></li>)}{items.length > 6 && <li><Link to={'/setlists/' + next.id}><b>and {items.length - 5} more</b><Icon n="next" /></Link></li>}</ol>}
       <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div></section>
-    {items.length > 0 && <div class={p.showPractice ? 'pair' : 'single-mini'}>{p.showPractice && <ReadyCard set={next} />}<button class="minicard" onClick={() => setSaving(true)}><Icon n={kept[next.id] ? 'saved' : 'download'} /><span class="names"><b>{kept[next.id] ? 'Saved offline' : 'Save offline'}</b><span class="wrap">{kept[next.id] ? 'Works with no internet' : 'For places with no signal'}</span></span></button></div>}
+    {items.length > 0 && p.showPractice && <div class="single-mini"><ReadyCard set={next} /></div>}
     {saving && next && <SaveBox set={next} onClose={() => setSaving(false)} />}
     <InstallCard />
     <nav class="quickacts" aria-label="Shortcuts"><button onClick={() => openAdd()}><Icon n="plus" />Add a song</button><button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button><button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button></nav>
@@ -164,7 +164,7 @@ export function Songs() {
   return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && <button onClick={() => setShowDups(true)}>Duplicates</button>}{u && <button aria-pressed={selecting} onClick={() => { setSelecting(x => !x); setPicked(new Set()); }}>{selecting ? 'Done' : 'Select'}</button>}{allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
     <label class="searchbox"><Icon n="search" /><input id="find" type="search" placeholder="Search by title, artist or tag" aria-label="Search songs" value={q} onInput={e => setQ(e.target.value)} /></label>
     <div class="quick-filter-chips" role="group" aria-label="Quick filters">
-      {['Tagalog', 'English', 'Taglish'].map(l => <button key={l} type="button" class={lang === l ? 'on' : ''} onClick={() => setLang(cur => (cur === l ? '' : l))}>{l}</button>)}
+      {['Tagalog', 'English'].map(l => <button key={l} type="button" class={lang === l ? 'on' : ''} onClick={() => setLang(cur => (cur === l ? '' : l))}>{l}</button>)}
       <button type="button" class={missingFilter === 'nochart' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nochart' ? '' : 'nochart'))}>No Chart</button>
       <button type="button" class={missingFilter === 'nokey' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nokey' ? '' : 'nokey'))}>No Key</button>
       <button type="button" class={missingFilter === 'nobpm' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nobpm' ? '' : 'nobpm'))}>No BPM</button>
@@ -511,8 +511,11 @@ export function Band({ tab = 'chat' }) {
   const u = user.use(), team = useDoc('teams/' + TEAM_ID);
   useEffect(() => { if (u) ensureMainTeam(u); }, [u?.uid]);
   if (team === undefined) return <Loading />;
-  return <div class="page team-page"><div class="titlebar"><div><h1>{TEAM_NAME}</h1><p class="quiet">One shared church worship team · songs, setlists & conversations</p></div></div>
-    <Tabs label="Team" value={normTab} onChange={x => go(`/team/${x}`)} items={[['chat', 'Chat'], ['members', 'Members'], ['activity', 'Activity']]} />
+  return <div class="page team-page">
+    <div class="team-head">
+      <div class="team-head-title"><h1>{TEAM_NAME}</h1><small class="quiet">Shared church worship team</small></div>
+      <Tabs label="Team" value={normTab} onChange={x => go(`/team/${x}`)} items={[['chat', 'Chat'], ['members', 'Members'], ['activity', 'Activity']]} />
+    </div>
     {normTab === 'members' ? <TeamMembers team={team} /> : normTab === 'activity' ? <Timeline /> : <Messages cur={TEAM_ID} />}</div>;
 }
 function TeamMembers({ team }) {
@@ -794,7 +797,7 @@ function Messages({ cur }) {
         const sender = dirByUid[m.uid];
         const totalVotes = m.poll ? new Set(m.poll.options.flatMap(o => o.votes || [])).size : 0;
         const reactions = Object.entries(m.reactions || {}).filter(([, arr]) => Array.isArray(arr) && arr.length);
-        return <div key={m.id}>
+        return <div key={m.id} class={'msg-wrap' + (m.uid === u.uid ? ' me' : '')}>
           {first && <p class="dayline">{dayLabel(m.at)}</p>}
           {i === firstUnreadIdx && <p class="unread-divider"><span>New messages</span></p>}
           <div id={'msg-' + m.id} class={'msg' + (m.uid === u.uid ? ' me' : '') + (same ? ' same' : '') + (m.pinned ? ' is-pinned' : '') + (highlightId === m.id ? ' flash-hl' : '')}>
@@ -905,15 +908,15 @@ function SundayNotesCard({ teamId, canEdit }) {
   const hasAny = doc && (doc.rehearsalTime || doc.dressCode || doc.keyNotes);
   if (!hasAny && !canEdit) return null;
   return <div class="sunday-notes-card">
-    <div class="sunday-notes-head">
-      <b><Icon n="pin" /> This Sunday</b>
-      {canEdit && <button type="button" class="plain" onClick={openEdit}>{hasAny ? 'Edit' : 'Add notes'}</button>}
+    <div class="sunday-notes-inline">
+      <span class="sunday-notes-title"><Icon n="pin" /> <b>This Sunday</b></span>
+      {hasAny ? <div class="sunday-notes-body">
+        {doc.rehearsalTime && <span><b>Rehearsal:</b> {doc.rehearsalTime}</span>}
+        {doc.dressCode && <span><b>Dress:</b> {doc.dressCode}</span>}
+        {doc.keyNotes && <span><b>Notes:</b> {doc.keyNotes}</span>}
+      </div> : <small class="quiet sunday-notes-empty">No reminders pinned yet</small>}
+      {canEdit && <button type="button" class="plain sunday-notes-edit" onClick={openEdit}>{hasAny ? 'Edit' : 'Add'}</button>}
     </div>
-    {hasAny ? <div class="sunday-notes-body">
-      {doc.rehearsalTime && <span><b>Rehearsal:</b> {doc.rehearsalTime}</span>}
-      {doc.dressCode && <span><b>Dress code:</b> {doc.dressCode}</span>}
-      {doc.keyNotes && <span><b>Notes:</b> {doc.keyNotes}</span>}
-    </div> : <small class="quiet">Leaders can pin rehearsal time, dress code, and key reminders here.</small>}
     {editing && <Modal title="This Sunday Notes" onClose={() => setEditing(false)}>
       <form onSubmit={save}>
         <Field label="Rehearsal time"><input value={rehearsal} onInput={e => setRehearsal(e.target.value)} placeholder="e.g. Saturday 4:00 PM / Sunday 8:00 AM" /></Field>
@@ -1028,21 +1031,26 @@ export function Settings({ onClose }) {
       if (!isLocal && cleanName !== u.name) await auth.rename(cleanName).catch(() => {});
       await db.set(`users/${u.uid}/profile/main`, { ...(profile || {}), name: cleanName, role: role || '', role2: role2 || '', updatedAt: Date.now() }, { merge: true });
       await syncDirectory(u, { name: cleanName, role: role || '', role2: role2 || '', appRole: profile?.appRole || 'member' });
+      if (p.autoRoleView !== false && role) {
+        const isSinger = ['vocals', 'lyrics'].includes(role);
+        setPref(isSinger ? { notation: 'hidden', instrument: 'vocals' } : { notation: 'letters', instrument: 'all' });
+        try { localStorage.removeItem(`livingbread:view:${u.uid}`); } catch {}
+      }
       toast('Profile saved');
     })}>
-      <span id="yn">Your name & church role</span>
-      <input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} placeholder="Your name" />
-      <div class="prefs-grid2">
+      <span id="yn">Name & church role</span>
+      <div class="profile-one-row">
+        <input aria-labelledby="yn" value={name} onInput={e => setName(e.target.value)} placeholder="Your name" />
         <select aria-label="Primary role" value={role} onChange={e => setRole(e.target.value)}>
           <option value="">Primary role…</option>
           {TEAM_ROLES.map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
         </select>
         <select aria-label="Secondary role" value={role2} onChange={e => setRole2(e.target.value)}>
-          <option value="">Secondary (optional)</option>
+          <option value="">Secondary…</option>
           {TEAM_ROLES.filter(([id]) => id !== role).map(([id, label]) => <option key={id} value={id}>{roleEmoji(id)} {label}</option>)}
         </select>
+        <button class="main">Save</button>
       </div>
-      <button class="main self">Save profile</button>
     </form>}
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="slider">App text size <output>{Math.round((p.uiScale ?? 1) * 100)}%</output><input type="range" min="0.85" max="1.3" step="0.05" value={p.uiScale ?? 1} onInput={e => setPref({ uiScale: +e.target.value })} /></label>
@@ -1061,21 +1069,39 @@ export function Settings({ onClose }) {
       </div>
       {u && !isLocal && u.verified === false && <div class="hint col"><p>Your email isn't confirmed yet. You can use the app, but sharing backing tracks needs it. Look in your spam folder too.</p><button class="self" onClick={attempt(async () => { await auth.verify(); toast('Confirmation email sent'); })}>Send the email again</button></div>}
       {u && <ActiveDevicesSection />}</>}
-    {tab === 'playing' && <><div class="grid2"><div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div><div class="field"><span>Hear the chords: beats on each</span><Choice label="Beats" value={p.chordBeats} onChange={chordBeats => setPref({ chordBeats })} items={[[1, '1'], [2, '2'], [4, '4']]} /></div></div>
-      <label class="slider">Click volume<input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label>
-      <label class="switch"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} /><span><b>Scroll with the recording</b><small>Keeps the line being sung in view.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.autoNext} onChange={e => setPref({ autoNext: e.target.checked })} /><span><b>Go to the next song when a track ends</b><small>Only while playing through a setlist.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.split} onChange={e => setPref({ split: e.target.checked })} /><span><b>Click on the left, music on the right</b><small>Sends the click to the drummer and the track to the speakers with one cable.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.mono} onChange={e => setPref({ mono: e.target.checked })} /><span><b>Light playback</b><small>Uses half the memory. Best left on for phones.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!p.showPractice} onChange={e => setPref({ showPractice: e.target.checked })} /><span><b>Show practice tools</b><small>Shows "My practice" checklists and speed-building controls.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.flash} onChange={e => setPref({ flash: e.target.checked })} /><span><b>Flash the screen edge on the beat</b><small>See the click without hearing it. It runs whenever the click is on.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!p.chordColors} onChange={e => setPref({ chordColors: e.target.checked })} /><span><b>Color-code chord functions</b><small>Subtle pastel highlights for I, IV, V, and vi chords.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!p.collapseRepeats} onChange={e => setPref({ collapseRepeats: e.target.checked })} /><span><b>Collapse repeated sections</b><small>Condense duplicate Chorus/Verse blocks on small screens.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.showClock !== false} onChange={e => setPref({ showClock: e.target.checked })} /><span><b>Show clock in Perform header</b><small>Subtle stage clock for keeping transitions tight.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={p.showLastSung !== false} onChange={e => setPref({ showLastSung: e.target.checked })} /><span><b>Show "Last sung" caption</b><small>Displays "Sung X days ago" under each song in the library.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!p.showMoodTags} onChange={e => setPref({ showMoodTags: e.target.checked })} /><span><b>Show mood & style filter tags</b><small>Shows Fast Praise, Slow Worship, Altar, etc. on the Songs page.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!p.showTemplates} onChange={e => setPref({ showTemplates: e.target.checked })} /><span><b>Show setlist templates</b><small>Shows the Template button on the Setlists page.</small></span></label>
-      <label class="switch"><input type="checkbox" checked={!!(p.showMemo || p.showVoiceMemo)} onChange={e => setPref({ showMemo: e.target.checked, showVoiceMemo: e.target.checked })} /><span><b>Show voice memo recorder</b><small>Shows the private rehearsal voice memo box on song pages.</small></span></label>
+    {tab === 'playing' && <>
+      <div class="field display-prefs-box">
+        <span class="display-prefs-head">Display & Stage View</span>
+        <div class="prefs-grid2">
+          <div class="field"><span>I play</span><select aria-label="I play" value={p.instrument} onChange={e => setPref({ instrument: e.target.value })}>{M.INSTRUMENTS.map(i => <option key={i} value={i}>{i === 'all' ? 'Everything' : i[0].toUpperCase() + i.slice(1)}</option>)}</select></div>
+          <div class="field"><span>Chart view</span><Choice label="Chords" value={p.notation} onChange={notation => setPref({ notation })} items={[['letters', 'Chords'], ...(p.showNashville ? [['numbers', '1–4–5']] : []), ['hidden', 'Lyrics']]} /></div>
+          <div class="field"><span>Chart text size</span><div class="step"><div><button type="button" aria-label="Smaller text" onClick={() => setPref({ font: Math.max(12, p.font - 1) })}>−</button><output>{p.font}</output><button type="button" aria-label="Larger text" onClick={() => setPref({ font: Math.min(44, p.font + 1) })}>+</button></div></div></div>
+          <div class="field"><span>Columns</span><Choice label="Layout" value={p.columns} onChange={columns => setPref({ columns })} items={[[1, '1 col'], [2, '2 col']]} /></div>
+          <div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div>
+          <div class="field"><span>Beats per chord</span><Choice label="Beats" value={p.chordBeats} onChange={chordBeats => setPref({ chordBeats })} items={[[1, '1'], [2, '2'], [4, '4']]} /></div>
+        </div>
+        <label class="slider">Click volume<input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label>
+      </div>
+      <div class="field">
+        <span>Optional features</span>
+        <div class="prefs-switches-grid2">
+          <label class="switch compact"><input type="checkbox" checked={p.autoRoleView !== false} onChange={e => setPref({ autoRoleView: e.target.checked })} /><span><b>Auto-detect role view</b><small>Lyrics for singers, chords for band.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.showNashville} onChange={e => setPref({ showNashville: e.target.checked })} /><span><b>Nashville numbers</b><small>Show 1–4–5 chord view option.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} /><span><b>Scroll with recording</b><small>Keep active line in view.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.autoNext} onChange={e => setPref({ autoNext: e.target.checked })} /><span><b>Auto-next song</b><small>Advance when a track ends.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.split} onChange={e => setPref({ split: e.target.checked })} /><span><b>Split click / music</b><small>Click left, track right.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.mono} onChange={e => setPref({ mono: e.target.checked })} /><span><b>Light playback</b><small>Half memory for phones.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.flash} onChange={e => setPref({ flash: e.target.checked })} /><span><b>Visual beat flash</b><small>Flash screen edge on click.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.showClock !== false} onChange={e => setPref({ showClock: e.target.checked })} /><span><b>Stage clock</b><small>Show clock in Perform bar.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.chordColors} onChange={e => setPref({ chordColors: e.target.checked })} /><span><b>Chord color hints</b><small>Highlight I, IV, V, vi.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.collapseRepeats} onChange={e => setPref({ collapseRepeats: e.target.checked })} /><span><b>Collapse repeats</b><small>Condense duplicate sections.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={p.showLastSung !== false} onChange={e => setPref({ showLastSung: e.target.checked })} /><span><b>Last sung caption</b><small>Show date under songs.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.showPractice} onChange={e => setPref({ showPractice: e.target.checked })} /><span><b>Practice tools</b><small>Checklists & speed builder.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.showMoodTags} onChange={e => setPref({ showMoodTags: e.target.checked })} /><span><b>Mood filter tags</b><small>Fast Praise, Slow, Altar…</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!p.showTemplates} onChange={e => setPref({ showTemplates: e.target.checked })} /><span><b>Setlist templates</b><small>Template button on Setlists.</small></span></label>
+          <label class="switch compact"><input type="checkbox" checked={!!(p.showMemo || p.showVoiceMemo)} onChange={e => setPref({ showMemo: e.target.checked, showVoiceMemo: e.target.checked })} /><span><b>Voice memo recorder</b><small>Private rehearsal memos.</small></span></label>
+        </div>
+      </div>
       <ChordDirectoriesSetting p={p} />
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The team has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}

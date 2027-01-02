@@ -99,6 +99,10 @@ function App() {
       a === 'remote' ? 'remote-mode' : '',
     ].filter(Boolean).join(' ');
     document.body.className = cls;
+    const isBoothApp = ['booth', 'show', 'obs', 'remote'].includes(a);
+    const link = document.querySelector('link[rel="manifest"]');
+    if (link) link.setAttribute('href', isBoothApp ? '/booth-manifest.webmanifest' : '/manifest.webmanifest');
+    document.title = isBoothApp ? 'JLBC Tech Booth' : 'Living Bread Worship';
   }, [focus, a]);
   useEffect(() => { if (['signin', 'settings', 'midi'].includes(a)) { panel.set(a); go('/', true); } }, [a]);
   useEffect(() => {

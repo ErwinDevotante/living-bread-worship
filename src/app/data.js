@@ -4,7 +4,7 @@ import { readListOnce, useDoc, useList, user } from './ui.jsx';
 import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
 import { reconcileSetlistItems } from './qol-utils.js';
 
-export const LANGS = ['English', 'Tagalog', 'Taglish', 'Spanish', 'Portuguese', 'French', 'Korean', 'Indonesian', 'Other'];
+export const LANGS = ['English', 'Tagalog'];
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const newest = l => [...l].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 

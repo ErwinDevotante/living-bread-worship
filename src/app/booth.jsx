@@ -119,17 +119,23 @@ export function BoothPage({ id }) {
   const { set } = useSet(realId);
   const allSongs = useList('songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
   const cloudLive = useDoc(!isLocal && u && id ? `live/${id}` : null);
+  const [homeInstallReady, setHomeInstallReady] = useState(false);
+  useEffect(() => subscribeInstallReady(setHomeInstallReady), []);
 
   if (!id) {
     return (
       <div class="lbw-booth-home">
         <header class="lbw-home-header">
           <div>
-            <Link to="/" class="btn ghost"><Icon n="back" /> Exit to App</Link>
-            <h1>Tech Booth Broadcast Console</h1>
-            <p>Control live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and offline scripture slides.</p>
+            <h1>JLBC Tech Booth</h1>
+            <p>Standalone console for live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and offline scripture slides.</p>
           </div>
           <div class="lbw-home-actions">
+            {homeInstallReady && (
+              <button type="button" class="btn ghost" onClick={() => promptDesktopInstall()}>
+                <Icon n="download" /> Install Tech Booth
+              </button>
+            )}
             <Link to="/booth/global-free" class="btn primary big"><Icon n="tv" /> Open Free Blank Slate</Link>
           </div>
         </header>
@@ -1118,8 +1124,8 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       {/* Top Broadcast Bar + Operator-Only Service Clock & Health Pill */}
       <header class="lbw-booth-top">
         <div class="lbw-bt-left">
-          <button type="button" class="lbw-btn-ghost" onClick={() => go('/setlists/' + id)}>
-            <Icon n="back" /> <span>Setlist</span>
+          <button type="button" class="lbw-btn-ghost" onClick={() => go('/booth')}>
+            <Icon n="back" /> <span>Booth</span>
           </button>
           <span class="lbw-bt-sep" aria-hidden="true">/</span>
           <b class="lbw-bt-title">{set?.title || 'Tech Booth'}</b>
@@ -1150,7 +1156,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
           <button type="button" class="lbw-btn-ghost" onClick={() => setQrOpen(true)}>QR Remote</button>
           <button type="button" class="lbw-btn-ghost" onClick={copyObsUrl}>OBS Link</button>
           {installReady && (
-            <button type="button" class="lbw-btn-ghost" onClick={() => promptDesktopInstall()}>Install App</button>
+            <button type="button" class="lbw-btn-ghost" onClick={() => promptDesktopInstall()}>Install Booth</button>
           )}
           <button type="button" class="lbw-btn-primary" onClick={handleLaunchProjector}>
             <Icon n="tv" /> <span>{projOpen ? 'Focus Projector' : 'Launch Projector'}</span>

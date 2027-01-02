@@ -10,7 +10,6 @@
     "params": { "title": "title", "text": "text", "url": "url" }
   },
   "shortcuts": [
-    { "name": "Tech Booth", "short_name": "Booth", "url": "/setlists" },
     { "name": "Songs", "url": "/songs" },
     { "name": "Setlists", "url": "/setlists" }
   ],

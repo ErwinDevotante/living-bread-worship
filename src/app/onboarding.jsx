@@ -62,9 +62,9 @@ export function ProfileSetup({ profile, editing = false, onDone }) {
         appRole: profile?.appRole || 'member',
       });
       if (role === 'vocals' || role === 'lyrics') {
-        setPref({ instrument: 'all' });
+        setPref({ instrument: 'vocals', notation: 'hidden' });
       } else {
-        setPref({ instrument: roleToInstrument(role) });
+        setPref({ instrument: roleToInstrument(role), notation: 'letters' });
       }
       localStorage.setItem('livingbread:onboarded:' + u.uid, '1');
       toast(editing ? 'Profile updated' : `Welcome, ${cleanName.split(' ')[0]}!`);

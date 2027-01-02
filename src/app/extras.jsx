@@ -115,7 +115,7 @@ export function Flow({ set }) {
       {open && (
         <div class="flow-expanded-content">
           {nums.length > 1 && (
-            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Tempo through the set`}>
+            <svg class="flow-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Tempo through the set`}>
               <path class="fill" d={`M0 ${H}V${pts[0][1]}H${pts[0][0]}${curve.replace(/^M[^C]*/, '')}H${W}V${H}z`} />
               <path class="path" d={curve} />
               {pts.map(([px, py], i) => (
