@@ -34,7 +34,7 @@ function SongRow({ s, sung, showLastSung = true, creator, children }) {
 /* ---------- home ---------- */
 const until = date => { const n = Math.round((new Date(date + 'T12:00') - new Date(today() + 'T12:00')) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n < 7 ? new Date(date + 'T12:00').toLocaleDateString(undefined, { weekday: 'long' }) : `In ${n} days`; };
 export function Home() {
-  const u = user.use(), p = prefs.use(), sets = useSets(), songs = useList(u && 'songs', { order: ['updatedAt', 'desc'], limit: 400 }), kept = pins.use(), syncedAt = useLastSynced(), [saving, setSaving] = useState(false), [making, setMaking] = useState(false), [refreshing, setRefreshing] = useState(false), seen = recent.get();
+  const u = user.use(), appRole = useAppRole(), canEdit = isLeaderOrAdmin(appRole), p = prefs.use(), sets = useSets(), songs = useList(u && 'songs', { order: ['updatedAt', 'desc'], limit: 400 }), kept = pins.use(), syncedAt = useLastSynced(), [saving, setSaving] = useState(false), [making, setMaking] = useState(false), [refreshing, setRefreshing] = useState(false), seen = recent.get();
   const pullStart = useRef(0);
   const doRefresh = async () => { if (refreshing) return; setRefreshing(true); try { await refreshPins(); toast('Synced with church library'); } finally { setRefreshing(false); } };
   if (!u) return <div class="page welcome"><img src="/logo.webp" alt="Jesus the Living Bread Church" width="200" height="200" /><h1>Songs for the worship team</h1><p>Chords, setlists and backing tracks for Jesus the Living Bread Church. Sign in to see this week's songs.</p><div class="row"><button class="main big" onClick={() => panel.set('signin')}>Sign in</button><Link class="btn big" to="/songs">Look at songs</Link></div><div class="welcome-stage"><StageBand id="welcome" /></div></div>;
@@ -45,18 +45,18 @@ export function Home() {
   return <div class="page home" onTouchStart={e => { pullStart.current = scrollY === 0 && e.touches.length === 1 ? e.touches[0].clientY : 0; }} onTouchEnd={e => { if (pullStart.current && e.changedTouches[0].clientY - pullStart.current > 85) doRefresh(); pullStart.current = 0; }}><div class="titlebar"><div class="home-greet"><p class="hello">{hello}{!isLocal && u.name && `, ${u.name.split(' ')[0]}`}</p><button type="button" class="sync-pill" onClick={doRefresh} disabled={refreshing} aria-label="Refresh sync"><Icon n="refresh" /><span>{refreshing ? 'Syncing…' : syncLabel}</span></button>{items.length > 0 && <button type="button" class={'offline-mini-btn' + (kept[next.id] ? ' saved' : '')} onClick={() => setSaving(true)} title={kept[next.id] ? 'Saved offline — works with no internet' : 'Save this service offline'} aria-label={kept[next.id] ? 'Saved offline' : 'Save offline'}><Icon n={kept[next.id] ? 'saved' : 'download'} /></button>}</div><button class="findbtn" onClick={() => panel.set('find')}><Icon n="search" />Find a song or setlist</button></div>
     <LiveBanner sets={sets} />
     <section class={'service ' + late}><Sky at={late} />
-      <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>Make a setlist for the next service and it will wait for you here.</p></>}</div>
+      <div class="about">{next ? <><p class="when">{until(next.date)}, {day(next.date).replace(/^\w+,? /, '')}</p><h1>{next.title}</h1><MyPart set={next} /></> : <><h1>Nothing planned yet</h1><p>{canEdit ? 'Make a setlist for the next service and it will wait for you here.' : 'When a leader posts the next service lineup, it will show up here.'}</p></>}</div>
       {items.length > 0 && <ol class="hymnboard" aria-label="Songs for this service">{items.slice(0, items.length > 6 ? 5 : 6).map((i, n) => <li key={i.id}><Link to={`/perform/${next.id}/${i.id}`}><i>{n + 1}</i><b>{i.title}</b><span>{i.key || '?'}</span></Link></li>)}{items.length > 6 && <li><Link to={'/setlists/' + next.id}><b>and {items.length - 5} more</b><Icon n="next" /></Link></li>}</ol>}
-      <div class="row acts">{!next ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>Add songs</button>}</div></section>
+      <div class="row acts">{!next ? (canEdit ? <button class="main big" onClick={() => setMaking(true)}>Plan the next service</button> : <button class="big" onClick={() => go('/songs')}>Browse songs</button>) : items.length > 0 ? <><button class="main big" onClick={() => go(`/perform/${next.id}/${items[0].id}`)}><Icon n="play" />Start</button><button class="big" onClick={() => go('/setlists/' + next.id)}>Open setlist</button></> : <button class="main big" onClick={() => go('/setlists/' + next.id)}>{canEdit ? 'Add songs' : 'Open setlist'}</button>}</div></section>
     {items.length > 0 && p.showPractice && <div class="single-mini"><ReadyCard set={next} /></div>}
     {saving && next && <SaveBox set={next} onClose={() => setSaving(false)} />}
     <InstallCard />
-    <nav class="quickacts" aria-label="Shortcuts"><button onClick={() => openAdd()}><Icon n="plus" />Add a song</button><button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button><button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button></nav>
+    <nav class="quickacts" aria-label="Shortcuts">{canEdit && <button onClick={() => openAdd()}><Icon n="plus" />Add a song</button>}{canEdit && <button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button>}<button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button></nav>
     {soon.length > 1 && <section><h2>Coming up</h2><ul class="list">{soon.slice(1, 4).map(s => <SetRow s={s} key={s.id} />)}</ul></section>}
     <section><div class="titlebar"><h2>{p.showPractice ? 'Practice' : 'Recent songs'}</h2><Link to="/songs">All songs</Link></div>{seen.length ? <ul class="tiles">{seen.map(s => <li key={s.id}><Link to={'/songs/' + s.id}><Art src={s.artwork} title={s.title} song={s} /><span class="names"><b>{s.title}</b><span>{s.artist}</span></span>{s.key && <span class="keytag">{s.key}</span>}</Link></li>)}</ul> : <p class="quiet">Songs you open will show up here.</p>}</section>
     <div class="home-stage-accent" aria-hidden="true"><BandStrip /></div>
     <Verse />
-    {making && <NewSetlist onClose={() => setMaking(false)} />}</div>;
+    {making && canEdit && <NewSetlist onClose={() => setMaking(false)} />}</div>;
 }
 function ReadyCard({ set }) { const r = useReady(set), of = set.items.length; return <button class="minicard" onClick={() => go('/setlists/' + set.id)}><Ring n={r.n} of={of} /><span class="names"><b>{r.n === of ? 'Ready to go' : 'My practice'}</b><span class="wrap">{r.n === of ? 'You know every song' : 'Mark the songs you know'}</span></span></button>; }
 function SaveBox({ set, onClose }) { const tracks = useDoc(`setlists/${set.id}/private/tracks`); return tracks === undefined ? null : <SaveOffline set={set} tracks={tracks} onClose={onClose} />; }
@@ -160,8 +160,9 @@ export function Songs() {
     }
     toast(count ? `Fixed CAPS on ${count} song${count === 1 ? '' : 's'}` : 'No case changes needed');
   });
+  const isLeader = isLeaderOrAdmin(appRole);
   const n = k => { const c = pools[k]?.filter(s => has(s, q)).length; return c ? ` ${c}` : ''; }, add = () => openAdd({ q });
-  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && <button onClick={() => setShowDups(true)}>Duplicates</button>}{u && <button aria-pressed={selecting} onClick={() => { setSelecting(x => !x); setPicked(new Set()); }}>{selecting ? 'Done' : 'Select'}</button>}{allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
+  return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && isLeader && <button onClick={() => setShowDups(true)}>Duplicates</button>}{u && isLeader && <button aria-pressed={selecting} onClick={() => { setSelecting(x => !x); setPicked(new Set()); }}>{selecting ? 'Done' : 'Select'}</button>}{isLeader && allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}{isLeader && <button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button>}</div></div>
     <label class="searchbox"><Icon n="search" /><input id="find" type="search" placeholder="Search by title, artist or tag" aria-label="Search songs" value={q} onInput={e => setQ(e.target.value)} /></label>
     <div class="quick-filter-chips" role="group" aria-label="Quick filters">
       {['Tagalog', 'English'].map(l => <button key={l} type="button" class={lang === l ? 'on' : ''} onClick={() => setLang(cur => (cur === l ? '' : l))}>{l}</button>)}
@@ -170,7 +171,7 @@ export function Songs() {
       <button type="button" class={missingFilter === 'nobpm' ? 'on' : ''} onClick={() => setMissingFilter(c => (c === 'nobpm' ? '' : 'nobpm'))}>No BPM</button>
     </div>
     {p.showMoodTags && <QuickMoodChips value={tag} onChange={setTag} />}
-    {selecting && <div class="bulk-bar">
+    {isLeader && selecting && <div class="bulk-bar">
       <b>{picked.size} selected</b>
       <select aria-label="Bulk topic" value={bulkTopic} onChange={e => setBulkTopic(e.target.value)}><option value="">Set topic…</option>{TOPICS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
       <select aria-label="Bulk language" value={bulkLang} onChange={e => setBulkLang(e.target.value)}><option value="">Set language…</option>{LANGS.map(l => <option key={l} value={l}>{l}</option>)}</select>
@@ -196,12 +197,12 @@ export function Songs() {
         {!selecting && (canEdit ? <Menu label={`More for ${s.title}`} items={[['edit', 'Edit', () => go(`/songs/${s.id}/edit`)], isSlash && ['link', 'Link medley songs', () => setMedleySong(s)], ['trash', 'Delete', () => delSong(s), true]].filter(Boolean)} /> : tab === 'saved' ? <Menu label={`More for ${s.title}`} items={[['x', 'Remove from saved', attempt(() => db.del(`users/${u.uid}/saved/${s.id}`))]]} /> : null)}
       </SongRow>;
     })}</ul>
-      : q || tag || lang || topicFilter || missingFilter ? <Empty title="No songs match">{u && q && <button class="main" onClick={add}>Add "{q}"</button>}</Empty>
-        : <Empty title={{ all: 'Add the team\'s first song', mine: 'You haven\'t added a song yet', saved: 'Nothing saved yet' }[tab]}><p>{{ all: 'Songs added here are shared with the whole church worship team.', mine: 'Find chords on Google, paste a chart, or open a PDF.', saved: 'Bookmark songs from the church library to find them quickly.' }[tab]}</p>{u && tab !== 'saved' && <button class="main" onClick={add}>Add a song</button>}</Empty>}
+      : q || tag || lang || topicFilter || missingFilter ? <Empty title="No songs match">{u && isLeader && q && <button class="main" onClick={add}>Add "{q}"</button>}</Empty>
+        : <Empty title={{ all: 'No songs yet', mine: 'You haven\'t added a song yet', saved: 'Nothing saved yet' }[tab]}><p>{{ all: isLeader ? 'Songs added here are shared with the whole church worship team.' : 'Leaders will add songs here for the whole worship team.', mine: 'Songs you add as a leader appear here.', saved: 'Bookmark songs from the church library to find them quickly.' }[tab]}</p>{u && isLeader && tab !== 'saved' && <button class="main" onClick={add}>Add a song</button>}</Empty>}
     {stats && <Insights sets={sets} songs={library} onClose={() => setStats(false)} />}
-    {showDups && <DuplicateFinder songs={library} sets={sets} onClose={() => setShowDups(false)} />}
+    {showDups && isLeader && <DuplicateFinder songs={library} sets={sets} onClose={() => setShowDups(false)} />}
     {showRested && <RestedReport songs={library} sets={sets} onClose={() => setShowRested(false)} />}
-    {medleySong && <MedleyLinkModal song={medleySong} library={library || []} onClose={() => setMedleySong(null)} />}
+    {medleySong && isLeader && <MedleyLinkModal song={medleySong} library={library || []} onClose={() => setMedleySong(null)} />}
   </div>;
 }
 function MedleyLinkModal({ song, library, onClose }) {
@@ -239,11 +240,11 @@ export function SongPage({ id, editing }) {
   const download = attempt(async () => { toast('Downloading'); await offline.save(Object.values(track?.stems || {})); toast('Ready to use without internet on this device'); });
   return <><SongView song={song} track={track} canEdit={canEdit} onTrack={attempt(p => saveTrack(track, p))} onSplit={canEdit ? () => setTracking(true) : null} onKey={canEdit ? async (key, by) => { const was = song.key || M.guessKey(M.parseChart(song.chart)) || 'C'; await db.update('songs/' + id, { key, chart: transposeText(song.chart, by, key), updatedAt: Date.now() }); if (track && !track.key) await db.update('tracks/' + track.id, { key: was }); toast(`Saved in ${key}`); } : null} title={song.title}
     sub={<>{song.artist || 'Unknown artist'}{creator && <> · Added by <MemberName name={creator.name || song.ownerName} role={creator.role} role2={creator.role2} /></>}{r.n > 0 && <span class="stars"><Icon n="star" fill="currentColor" />{r.avg.toFixed(1)} ({r.n})</span>}</>} back={() => go('/songs')}
-    action={<button class="main wide" onClick={() => needUser() && setAdding(true)}><Icon n="plus" />Setlist</button>}
-    menu={[canEdit && ['edit', 'Edit', () => go(`/songs/${id}/edit`)], canEdit && !track && ['music', 'Add a backing track', () => setTracking(true)], ['save', saved ? 'Remove from saved' : 'Save bookmark', save], track && ['download', 'Keep the track offline', download], u && ['clock', 'When we sang it', () => setPast(true)], song.ownerId !== u?.uid && ['star', 'Rate', () => needUser() && setRate(true)], canEdit && track && ['x', 'Remove backing track', attempt(async () => { if (await confirmBox('Remove the backing track?', 'It will be deleted for everyone, including from setlists.', 'Remove track')) { await db.update('songs/' + id, { trackId: null }); await deleteTrack(track, true); } })], canEdit && ['trash', 'Delete song', async () => { if (await delSong(song)) go('/songs'); }, true]].filter(Boolean)} />
+    action={canEdit ? <button class="main wide" onClick={() => needUser() && setAdding(true)}><Icon n="plus" />Setlist</button> : <button class="wide" onClick={save}><Icon n="save" />{saved ? 'Saved' : 'Save'}</button>}
+    menu={[canEdit && ['edit', 'Edit', () => go(`/songs/${id}/edit`)], canEdit && !track && ['music', 'Add a backing track', () => setTracking(true)], ['save', saved ? 'Remove from saved' : 'Save bookmark', save], track && ['download', 'Keep the track offline', download], u && ['clock', 'When we sang it', () => setPast(true)], ['star', 'Rate', () => needUser() && setRate(true)], canEdit && track && ['x', 'Remove backing track', attempt(async () => { if (await confirmBox('Remove the backing track?', 'It will be deleted for everyone, including from setlists.', 'Remove track')) { await db.update('songs/' + id, { trackId: null }); await deleteTrack(track, true); } })], canEdit && ['trash', 'Delete song', async () => { if (await delSong(song)) go('/songs'); }, true]].filter(Boolean)} />
     {rate && <Modal title={`Rate ${song.title}`} onClose={() => setRate(false)}><div class="rate">{[1, 2, 3, 4, 5].map(n => <button key={n} aria-label={`${n} star${n > 1 ? 's' : ''}`} onClick={attempt(async () => { await db.update('songs/' + id, { ['ratings.' + u.uid]: n }); setRate(false); toast('Rating saved'); })}><Icon n="star" fill={n <= (song.ratings?.[u.uid] || 0) ? 'currentColor' : 'none'} /></button>)}</div></Modal>}
     {past && <History song={song} onClose={() => setPast(false)} />}
-    {adding && <AddToSetlist song={song} track={track} onClose={() => setAdding(false)} />}
+    {adding && canEdit && <AddToSetlist song={song} track={track} onClose={() => setAdding(false)} />}
     {tracking && canEdit && <TrackModal song={song} onClose={() => { setTracking(false); if (location.search) history.replaceState(null, '', location.pathname); }} />}
     {editing && canEdit && <SongEdit song={song} />}</>;
 }
@@ -288,12 +289,13 @@ export function Setlists() {
       if (ad !== bd) return (sort === 'new' ? bd.localeCompare(ad) : ad.localeCompare(bd));
       return ((b.createdAt || 0) - (a.createdAt || 0)) * (sort === 'new' ? 1 : -1);
     });
-  return <div class="page"><div class="titlebar"><h1>Setlists</h1><div class="row"><button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div></div>
-    <div class="setlists-toolbar"><label class="searchbox grow"><Icon n="search" /><input type="search" aria-label="Search setlists or songs" placeholder="Search setlists or songs" value={q} onInput={e => setQ(e.target.value)} /></label><div class="setlists-toolbar-row2"><Choice label="Sort" value={sort} onChange={setSort} items={[['new', 'By date'], ['old', 'Oldest'], ['az', 'A to Z']]} />{prefs.use().showTemplates && <button class="tpl-btn" onClick={() => needUser() && setTplOpen(true)}>Template</button>}</div></div>
-    {all === undefined ? <Loading /> : !l.length ? <Empty title={q ? 'No setlists match' : 'No setlists yet'}><p>{!q && 'Make one for the next service, then add songs to it.'}</p></Empty> : sort === 'new' && !q
+  const isLeader = isLeaderOrAdmin(appRole);
+  return <div class="page"><div class="titlebar"><h1>Setlists</h1>{isLeader && <div class="row"><button class="main" onClick={() => needUser() && setMaking(true)}><Icon n="plus" />New setlist</button></div>}</div>
+    <div class="setlists-toolbar"><label class="searchbox grow"><Icon n="search" /><input type="search" aria-label="Search setlists or songs" placeholder="Search setlists or songs" value={q} onInput={e => setQ(e.target.value)} /></label><div class="setlists-toolbar-row2"><Choice label="Sort" value={sort} onChange={setSort} items={[['new', 'By date'], ['old', 'Oldest'], ['az', 'A to Z']]} />{isLeader && prefs.use().showTemplates && <button class="tpl-btn" onClick={() => needUser() && setTplOpen(true)}>Template</button>}</div></div>
+    {all === undefined ? <Loading /> : !l.length ? <Empty title={q ? 'No setlists match' : 'No setlists yet'}><p>{!q && (isLeader ? 'Make one for the next service, then add songs to it.' : 'Leaders will post upcoming service lineups here.')}</p></Empty> : sort === 'new' && !q
       ? <>{[['Coming up', l.filter(s => s.date && s.date >= today()).sort((a, b) => a.date.localeCompare(b.date))], ['Past', l.filter(s => !(s.date && s.date >= today())).sort((a, b) => (b.date || '').localeCompare(a.date || ''))]].map(([t, x]) => x.length > 0 && <section key={t}><h2>{t}</h2><ul class="list">{x.map(s => <SetRow s={s} key={s.id} />)}</ul></section>)}</>
       : <ul class="list">{l.map(s => <SetRow s={s} key={s.id} />)}</ul>}
-    {making && <NewSetlist onClose={() => setMaking(false)} />}{tplOpen && <TemplatePicker onClose={() => setTplOpen(false)} />}</div>;
+    {making && isLeader && <NewSetlist onClose={() => setMaking(false)} />}{tplOpen && isLeader && <TemplatePicker onClose={() => setTplOpen(false)} />}</div>;
 }
 const Invite = ({ kind, id }) => {
   const inv = useDoc(`${kind}/${id}/private/invite`); if (!inv) return null;
@@ -557,7 +559,7 @@ function Timeline() {
   const list = useList(`teams/${TEAM_ID}/events`, { order: ['at', 'desc'], limit: 60 });
   return list === undefined ? <Loading /> : <Events list={list} />;
 }
-const readAt = store(JSON.parse(localStorage.getItem('livingbread:read') || '{}'));
+const readAt = store((() => { try { return JSON.parse(localStorage.getItem('livingbread:read') || '{}') || {}; } catch { return {}; } })());
 const markRead = (team, at) => { if ((readAt.get()[team] || 0) >= at) return; readAt.set(o => ({ ...o, [team]: at })); localStorage.setItem('livingbread:read', JSON.stringify(readAt.get())); };
 export function useUnread() {
   const u = user.use(), seen = readAt.use(), [msgs, setMsgs] = useState([]);

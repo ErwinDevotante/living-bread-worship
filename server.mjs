@@ -294,8 +294,13 @@ async function handleBoothRelay(req, res, pathname) {
   if (kind === 'booth-state' && req.method === 'POST') {
     try {
       const body = await readJsonBody(req);
+      if (room.remotePin && String(body.pin || body.remotePin || '') !== room.remotePin) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end('{"error":"Invalid remote PIN"}');
+        return true;
+      }
       if (body.state && typeof body.state === 'object') room.state = body.state;
-      if (typeof body.remotePin === 'string' && body.remotePin) room.remotePin = body.remotePin.slice(0, 12);
+      if (typeof body.remotePin === 'string' && body.remotePin && !room.remotePin) room.remotePin = body.remotePin.slice(0, 12);
       if (Array.isArray(body.sections)) room.sections = body.sections.slice(0, 24);
       broadcastRoom(room, { type: 'state', state: room.state, sections: room.sections });
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -357,7 +362,14 @@ async function resolveInnertubeAudioUrl(videoId) {
       const fmts = (j?.streamingData?.adaptiveFormats || [])
         .filter(f => /^audio\//.test(f.mimeType || '') && f.url)
         .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-      if (fmts[0]?.url) return { url: fmts[0].url, ua: c.ua };
+      if (fmts[0]?.url) {
+        try {
+          const mediaUrl = new URL(fmts[0].url);
+          if (mediaUrl.protocol === 'https:' && /(?:^|\.)(googlevideo\.com|youtube\.com)$/i.test(mediaUrl.hostname)) {
+            return { url: mediaUrl.toString(), ua: c.ua };
+          }
+        } catch { /* ignore invalid media URL */ }
+      }
     } catch { /* try next client */ }
   }
   return null;
@@ -423,7 +435,7 @@ async function handleYouTubeAudio(req, res, url, pathname) {
         return true;
       }
       await new Promise((ok, no) => {
-        const ff = spawn(FFMPEG_BIN, ['-y', '-hide_banner', '-loglevel', 'error', '-user_agent', streamInfo.ua, '-t', '900', '-i', streamInfo.url, '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '44100', '-movflags', '+faststart', '-f', 'ipod', tmpOut]);
+        const ff = spawn(FFMPEG_BIN, ['-y', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'https,tcp,tls,crypto', '-user_agent', streamInfo.ua, '-t', '900', '-i', streamInfo.url, '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '44100', '-movflags', '+faststart', '-f', 'ipod', tmpOut]);
         let ffErr = '';
         ff.stderr.on('data', d => { ffErr += d.toString(); });
         ff.on('error', no);
@@ -452,9 +464,19 @@ async function handleYouTubeAudio(req, res, url, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const origin = req.headers.origin;
+  const host = req.headers.host || '';
+  if (origin) {
+    try {
+      const o = new URL(origin);
+      if (o.host === host || ['localhost', '127.0.0.1'].includes(o.hostname)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      }
+    } catch { /* ignore malformed origin */ }
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();

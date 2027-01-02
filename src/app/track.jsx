@@ -52,7 +52,7 @@ async function eachSetlist(songId, fn) {
   const sets = await new Promise((ok, no) => { let off, done; off = db.watchList('setlists', { limit: 300 }, l => { if (done) return; done = true; ok(l || []); setTimeout(() => off?.()); }, no); });
   for (const s of sets) {
     const mine = (s.items || []).filter(i => i.songId === songId);
-    if (!mine.length || (!canManageRecord(s, u, appRole) && !['owner', 'editor'].includes(s.members?.[u.uid]?.role))) continue;
+    if (!mine.length || !canManageRecord(s, u, appRole)) continue;
     const p = `setlists/${s.id}/private/tracks`, items = { ...((await db.get(p))?.items || {}) };
     for (const i of mine) { const v = fn(items[i.id], i); if (v) items[i.id] = v; else delete items[i.id]; }
     await db.set(p, { items });

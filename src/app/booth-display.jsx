@@ -22,6 +22,8 @@ import {
 } from './booth-sync.js';
 import { getPdfPageDataUrl } from './booth-store.js';
 
+const safeImgSrc = src => (/^(?:data:image\/(?:png|jpe?g|webp|gif);|blob:|https?:\/\/)/i.test(String(src || '')) ? src : '');
+
 function bgStyle(bgId = 'midnight', bgImage = '') {
   if (bgImage) return { backgroundImage: `linear-gradient(rgba(0,0,0,.38), rgba(0,0,0,.48)), url("${bgImage}")`, backgroundSize: 'cover', backgroundPosition: 'center' };
   const found = BACKGROUNDS.find(b => b.id === bgId) || BACKGROUNDS[0];
@@ -113,8 +115,8 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
         <div class="lbw-logo-hold">
           {showLogoMark && <img src="/logo.webp" alt="Living Bread Worship" />}
         </div>
-      ) : mode === 'clear_text' ? null : kind === 'pdf' && pdfSrc ? (
-        <img class="lbw-pdf-img" src={pdfSrc} alt={s.heading || 'Slide'} />
+      ) : mode === 'clear_text' ? null : kind === 'pdf' && safeImgSrc(pdfSrc) ? (
+        <img class="lbw-pdf-img" src={safeImgSrc(pdfSrc)} alt={s.heading || 'Slide'} />
       ) : kind === 'countdown' ? (
         <div class="lbw-countdown">
           <p class="lbw-cd-label">{s.countdownLabel || 'Worship starts in'}</p>
@@ -365,8 +367,8 @@ export function ObsPage({ id }) {
   if (obsMode === 'full' && !customObsCard) {
     return (
       <div class={'lbw-obs-root is-full' + (bgParam === 'green' ? ' is-green' : '')}>
-        {!hidden && (state.kind === 'pdf' && pdfSrc
-          ? <img class="lbw-obs-pdf" src={pdfSrc} alt={state.heading || 'Slide'} />
+        {!hidden && (state.kind === 'pdf' && safeImgSrc(pdfSrc)
+          ? <img class="lbw-obs-pdf" src={safeImgSrc(pdfSrc)} alt={state.heading || 'Slide'} />
           : <SlideCanvas state={state} showLogoMark={state.mode === 'logo'} />)}
       </div>
     );

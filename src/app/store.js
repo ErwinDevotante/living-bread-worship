@@ -45,11 +45,12 @@ function applyOps(old, patch) {
 
 function local() {
   const KEY = 'livingbread:data';
-  let docs = JSON.parse(localStorage.getItem(KEY) || '{}');
+  const safeParse = raw => { try { return JSON.parse(raw || '{}') || {}; } catch { return {}; } };
+  let docs = safeParse(localStorage.getItem(KEY));
   const subs = new Set();
   const fire = () => subs.forEach(f => f());
   const save = () => { localStorage.setItem(KEY, JSON.stringify(docs)); queueMicrotask(fire); };
-  addEventListener('storage', e => { if (e.key === KEY) { docs = JSON.parse(e.newValue || '{}'); fire(); } });
+  addEventListener('storage', e => { if (e.key === KEY) { docs = safeParse(e.newValue); fire(); } });
   const doc = p => (docs[p] ? { id: p.split('/').pop(), ...structuredClone(docs[p]) } : null);
   const sub = fn => { let last; const run = () => { const v = fn(), s = JSON.stringify(v.data); if (s !== last) { last = s; v.cb(v.data); } }; subs.add(run); queueMicrotask(run); return () => subs.delete(run); };
   const user = () => ({ uid: 'local', name: localStorage.getItem('livingbread:name') || 'You', email: '' });

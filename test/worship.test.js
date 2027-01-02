@@ -81,9 +81,9 @@ test('parseDateParts extracts timezone-safe month, day, and year', () => {
   assert.equal(parseDateParts('invalid'), null);
 });
 
-test('canManageRecord allows owner, leader, and super_admin only', () => {
+test('canManageRecord allows leader and super_admin only (members are read-only)', () => {
   const rec = { ownerId: 'alice' };
-  assert.equal(canManageRecord(rec, { uid: 'alice' }, 'member'), true);
+  assert.equal(canManageRecord(rec, { uid: 'alice' }, 'member'), false);
   assert.equal(canManageRecord(rec, { uid: 'bob' }, 'member'), false);
   assert.equal(canManageRecord(rec, { uid: 'bob' }, 'leader'), true);
   assert.equal(canManageRecord(rec, { uid: 'bob' }, 'super_admin'), true);

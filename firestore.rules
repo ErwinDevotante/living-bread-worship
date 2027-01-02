@@ -28,7 +28,8 @@ service cloud.firestore {
     match /app/{docId} {
       allow read: if signedIn();
       allow create: if signedIn() && docId == 'admin' && request.resource.data.superAdminUid == me();
-      allow update: if signedIn() && docId == 'admin' && (isSuperAdmin() || !('superAdminUid' in resource.data));
+      allow update: if signedIn() && docId == 'admin'
+        && (isSuperAdmin() || (!('superAdminUid' in resource.data) && request.resource.data.superAdminUid == me()));
       allow delete: if false;
     }
 
@@ -44,9 +45,16 @@ service cloud.firestore {
     }
 
     // Public-to-team worship member directory (no emails or private PII).
+    // Non-admins cannot self-assign elevated appRole values.
     match /directory/{uid} {
+      function safeDirectoryRole() {
+        return !('appRole' in request.resource.data)
+          || request.resource.data.appRole == 'member'
+          || request.resource.data.appRole == appRole(uid);
+      }
       allow read: if signedIn();
-      allow create, update: if signedIn() && (uid == me() || isSuperAdmin());
+      allow create, update: if isSuperAdmin()
+        || (signedIn() && uid == me() && safeDirectoryRole());
       allow delete: if isSuperAdmin();
     }
 
@@ -56,28 +64,28 @@ service cloud.firestore {
       allow read, update, delete: if isSuperAdmin();
     }
 
-    // Global shared church song library: everyone signed in views/adds; owners, Leaders & Super Admins edit/delete.
+    // Global shared church song library: members are read-only (+ 1..5 self-rating); Leaders & Super Admins manage.
     match /songs/{id} {
       allow get, list: if resource.data.public == true || signedIn();
-      allow create: if signedIn() && request.resource.data.ownerId == me()
+      allow create: if signedIn() && isAppLeader(me()) && request.resource.data.ownerId == me()
         && (!('ratings' in request.resource.data) || request.resource.data.ratings.size() == 0);
-      allow delete: if signedIn() && (resource.data.ownerId == me() || isAppLeader(me()));
+      allow delete: if signedIn() && isAppLeader(me());
       allow update: if signedIn() && (
-        // Owner, Leader, or Super Admin edits everything except ratings.
-        ((resource.data.ownerId == me() || isAppLeader(me())) && !changed().hasAny(['ratings']))
+        // Leader or Super Admin edits everything except ratings.
+        (isAppLeader(me()) && !changed().hasAny(['ratings']))
         // Any signed-in member can set their own 1..5 rating.
-        || (resource.data.ownerId != me() && changed().hasOnly(['ratings'])
+        || (changed().hasOnly(['ratings'])
             && request.resource.data.ratings.diff(resource.data.ratings).affectedKeys().hasOnly([me()])
             && request.resource.data.ratings[me()] is int
             && request.resource.data.ratings[me()] >= 1 && request.resource.data.ratings[me()] <= 5));
     }
 
-    // Track details, including audio addresses. Never public.
+    // Track details, including audio addresses. Never public. Only Leaders & Super Admins modify.
     match /tracks/{id} {
       allow get, list: if signedIn() && (resource.data.ownerId == me() || isAppLeader(me()));
-      allow create: if signedIn() && request.resource.data.ownerId == me();
-      allow update: if signedIn() && (resource.data.ownerId == me() || isAppLeader(me()));
-      allow delete: if signedIn() && (resource.data.ownerId == me() || isAppLeader(me()));
+      allow create: if signedIn() && isAppLeader(me()) && request.resource.data.ownerId == me();
+      allow update: if signedIn() && isAppLeader(me());
+      allow delete: if signedIn() && isAppLeader(me());
     }
 
     // Joining takes two steps for invite-based docs. First the person files joins/{uid} with the right invite code,
@@ -100,60 +108,59 @@ service cloud.firestore {
         && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()]);
     }
 
-    // Global shared church setlists: all signed-in members view/use; owners, Leaders, Super Admins & editors manage.
+    // Global shared church setlists: members are read-only; Leaders & Super Admins create/edit/delete.
     match /setlists/{id} {
-      function role() { return resource.data.members[me()].role; }
       allow get, list: if resource.data.public == true || signedIn();
-      allow create: if signedIn() && request.resource.data.ownerId == me() && me() in request.resource.data.memberIds;
-      allow delete: if signedIn() && (resource.data.ownerId == me() || isAppLeader(me()));
+      allow create: if signedIn() && isAppLeader(me()) && request.resource.data.ownerId == me() && me() in request.resource.data.memberIds;
+      allow delete: if signedIn() && isAppLeader(me());
       allow update: if signedIn() && (
-        resource.data.ownerId == me()
-        || isAppLeader(me())
-        || (me() in resource.data.memberIds && role() == 'editor' && changed().hasOnly(['items', 'title', 'date', 'updatedAt']))
+        isAppLeader(me())
         || joining('setlists', id)
         || leaving()
       );
 
-      function parent() { return get(/databases/$(db)/documents/setlists/$(id)).data; }
-      function editor() { return signedIn() && (parent().ownerId == me() || isAppLeader(me()) || (me() in parent().memberIds && parent().members[me()].role == 'editor')); }
-      // Invite code, rosters, and audio addresses stay visible to signed-in church team members only.
-      match /private/{doc} { allow read: if signedIn(); allow write: if editor(); }
+      // Invite code, rosters, and audio addresses stay visible to signed-in church team members; writable by Leaders/Super Admins.
+      match /private/{doc} { allow read: if signedIn(); allow write: if signedIn() && isAppLeader(me()); }
       match /joins/{uid} {
         allow create, update: if signedIn() && uid == me() && rightCode('setlists', id);
-        allow delete: if signedIn() && (parent().ownerId == me() || isAppLeader(me()));
+        allow delete: if signedIn() && isAppLeader(me());
       }
       match /logs/{log} {
         allow read: if signedIn();
-        allow create: if signedIn() && request.resource.data.uid == me();
+        allow create: if signedIn() && isAppLeader(me()) && request.resource.data.uid == me();
       }
     }
 
-    // Live stage sync (song, section, scroll, cues): all signed-in view; owner/editor/leader/admin or global booth defaults broadcast.
+    // Live stage sync (song, section, scroll, cues): all signed-in view; Leaders/Super Admins broadcast setlists; global booth channels stay accessible to team.
     match /live/{id} {
       function isGlobalBooth() {
         return id in ['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default'];
       }
-      function parent() { return get(/databases/$(db)/documents/setlists/$(id)).data; }
       allow read: if signedIn();
-      allow write: if signedIn() && (
-        isGlobalBooth()
-        || isAppLeader(me())
-        || (exists(/databases/$(db)/documents/setlists/$(id))
-            && (parent().ownerId == me() || (me() in parent().memberIds && parent().members[me()].role == 'editor')))
-      );
+      allow write: if signedIn() && (isGlobalBooth() || isAppLeader(me()));
     }
 
     // Single canonical church worship team ('main') + legacy team docs.
     match /teams/{id} {
+      function selfJoinOrUpdateMain() {
+        return id == 'main'
+          && changed().hasOnly(['memberIds', 'members', 'updatedAt'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+          && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([me()].toSet())
+          && (
+            (me() in resource.data.members && request.resource.data.members[me()].role == resource.data.members[me()].role)
+            || (!(me() in resource.data.members) && request.resource.data.members[me()].role == 'member')
+          );
+      }
       allow get, list: if signedIn();
-      allow create: if signedIn() && (id == 'main' || (request.resource.data.ownerId == me() && me() in request.resource.data.memberIds));
+      allow create: if signedIn() && request.resource.data.ownerId == me() && me() in request.resource.data.memberIds;
       allow delete: if isSuperAdmin() || (signedIn() && resource.data.ownerId == me() && id != 'main');
       allow update: if signedIn() && (
         isSuperAdmin()
         || resource.data.ownerId == me()
         || joining('teams', id)
         || leaving()
-        || (id == 'main' && changed().hasOnly(['memberIds', 'members', 'updatedAt']))
+        || selfJoinOrUpdateMain()
       );
 
       function boss() { return isSuperAdmin() || (signedIn() && get(/databases/$(db)/documents/teams/$(id)).data.ownerId == me()); }

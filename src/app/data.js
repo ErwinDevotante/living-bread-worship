@@ -1,7 +1,7 @@
 import * as M from './music.js';
 import { db, isLocal, newId, union } from './store.js';
 import { readListOnce, useDoc, useList, user } from './ui.jsx';
-import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
+import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isLeaderOrAdmin, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
 import { reconcileSetlistItems } from './qol-utils.js';
 
 export const LANGS = ['English', 'Tagalog'];
@@ -15,7 +15,7 @@ export async function syncDirectory(u, patch = {}) {
     name: patch.name ?? u.name ?? 'Team Member',
     ...(patch.role !== undefined ? { role: patch.role || '' } : {}),
     ...(patch.role2 !== undefined ? { role2: patch.role2 || '' } : {}),
-    ...(patch.appRole !== undefined ? { appRole: patch.appRole || 'member' } : {}),
+    ...(patch.appRole !== undefined && patch.allowRoleWrite ? { appRole: patch.appRole || 'member' } : {}),
     updatedAt: Date.now(),
   };
   await db.set(`directory/${u.uid}`, clean, { merge: true }).catch(() => {});
@@ -151,7 +151,7 @@ export async function createSetlist(rawTitle, date, opts = {}) {
 }
 
 export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u, appRole) {
-  if (!song?.id) return 0;
+  if (!song?.id || !isLeaderOrAdmin(appRole)) return 0;
   const sets = await readListOnce('setlists', { limit: 300 }).catch(() => []);
   const dropSet = new Set(replaceIds);
   let updated = 0;
@@ -160,22 +160,18 @@ export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u,
     const { items, changed } = reconcileSetlistItems(st, [song]);
     const hasDropped = items.some(it => dropSet.has(it.songId));
     if (!changed && !hasDropped) continue;
-    if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || ['owner', 'editor'].includes(st.members?.[u?.uid]?.role)) {
-      const fixed = items.map(({ changed: _c, ...it }) => (dropSet.has(it.songId) ? { ...it, songId: song.id } : it));
-      await db.update('setlists/' + st.id, { items: fixed, updatedAt: Date.now() }).catch(() => {});
-      updated++;
-    }
+    const fixed = items.map(({ changed: _c, ...it }) => (dropSet.has(it.songId) ? { ...it, songId: song.id } : it));
+    await db.update('setlists/' + st.id, { items: fixed, updatedAt: Date.now() }).catch(() => {});
+    updated++;
   }
   return updated;
 }
 
 const syncedSig = new Set();
 export async function syncAllSetlistsWithLibrary(songs = [], sets = [], u, appRole) {
-  if (!u || !sets.length) return 0;
+  if (!u || !sets.length || !isLeaderOrAdmin(appRole)) return 0;
   let updated = 0;
   for (const st of sets) {
-    const canEdit = st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || ['owner', 'editor'].includes(st.members?.[u?.uid]?.role);
-    if (!canEdit) continue;
     const sig = `${st.id}:${st.updatedAt || 0}:${st.title || ''}:${songs.length}`;
     if (syncedSig.has(sig)) continue;
     syncedSig.add(sig);

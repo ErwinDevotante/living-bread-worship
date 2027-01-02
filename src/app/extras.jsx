@@ -21,7 +21,7 @@ export function Sky({ at = partOfDay() }) {
     <g class="glow1"><circle cx={sun[0]} cy={sun[1]} r="50" /><circle cx={sun[0]} cy={sun[1]} r="33" /></g><circle class="orb" cx={sun[0]} cy={sun[1]} r="18" />
     {at !== 'night' && <g class="clouds"><path d="M246 30q3-10 13-8 5-9 14-5 10-2 11 8 7 1 6 7h-42q-6-1-2-2z" /></g>}
     <path class="hill h1" d="M0 156C80 120 160 150 230 146S320 118 345 124 400 140 400 140V200H0z" /><path class="hill h2" d="M0 176Q90 150 190 166T400 154V200H0z" />
-    <g class="onhill slat-hill" transform="translate(310 56) scale(0.56)">
+    <g class="onhill slat-hill" transform="translate(310 54) scale(0.56)">
       <defs>
         <clipPath id={`hill-slat-${at}`}>
           {Array.from({ length: 24 }, (_, i) => {
@@ -30,7 +30,13 @@ export function Sky({ at = partOfDay() }) {
             return <rect key={i} x={x} y={i * 5.2 + 2} width={w} height="4.4" rx="0.6" />;
           })}
         </clipPath>
+        <radialGradient id={`hill-glow-${at}`} cx="50%" cy="38%" r="48%">
+          <stop offset="0%" stop-color="#fff8e0" stop-opacity="0.72" />
+          <stop offset="48%" stop-color="#ffd580" stop-opacity="0.22" />
+          <stop offset="100%" stop-color="#ffd580" stop-opacity="0" />
+        </radialGradient>
       </defs>
+      <circle cx="50" cy="50" r="56" fill={`url(#hill-glow-${at})`} />
       <g>
         {Array.from({ length: 24 }, (_, i) => {
           const x = [4, 7, 2, 6, 3, 8, 2, 5, 7, 3, 6, 2, 5, 8, 3, 6, 2, 7, 4, 8, 3, 6, 2, 5][i];
@@ -42,26 +48,59 @@ export function Sky({ at = partOfDay() }) {
         <rect class="hcross" x="45" y="14" width="10" height="114" rx="1" />
         <rect class="hcross" x="23" y="42" width="54" height="10" rx="1" />
       </g>
-      <rect class="hcross-glow" x="44" y="13" width="12" height="116" rx="2" opacity="0.24" />
-      <rect class="hcross-glow" x="22" y="41" width="56" height="12" rx="2" opacity="0.24" />
     </g><path class="hill h3" d="M120 200Q250 160 400 178V200z" />
   </svg>;
 }
 
-/* ---------- a verse for the day (King James Version, public domain) ---------- */
+/* ---------- a weekend verse for praise & worship (NIV & Magandang Balita Biblia) ---------- */
 const VERSES = [
-  ['I am the living bread which came down from heaven: if any man eat of this bread, he shall live for ever.', 'John 6:51'], ['I am the bread of life: he that cometh to me shall never hunger; and he that believeth on me shall never thirst.', 'John 6:35'],
-  ['O come, let us sing unto the LORD: let us make a joyful noise to the rock of our salvation.', 'Psalm 95:1'], ['Serve the LORD with gladness: come before his presence with singing.', 'Psalm 100:2'],
-  ['O sing unto the LORD a new song: sing unto the LORD, all the earth.', 'Psalm 96:1'], ['Let every thing that hath breath praise the LORD. Praise ye the LORD.', 'Psalm 150:6'],
-  ['Sing unto him a new song; play skilfully with a loud noise.', 'Psalm 33:3'], ['Make a joyful noise unto the LORD, all the earth: make a loud noise, and rejoice, and sing praise.', 'Psalm 98:4'],
-  ['I will sing unto the LORD as long as I live: I will sing praise to my God while I have my being.', 'Psalm 104:33'], ['I will bless the LORD at all times: his praise shall continually be in my mouth.', 'Psalm 34:1'],
-  ['This is the day which the LORD hath made; we will rejoice and be glad in it.', 'Psalm 118:24'], ['Bless the LORD, O my soul: and all that is within me, bless his holy name.', 'Psalm 103:1'],
-  ['Speaking to yourselves in psalms and hymns and spiritual songs, singing and making melody in your heart to the Lord.', 'Ephesians 5:19'], ['Rejoice evermore. Pray without ceasing. In every thing give thanks.', '1 Thessalonians 5:16-18'],
-  ['And at midnight Paul and Silas prayed, and sang praises unto God: and the prisoners heard them.', 'Acts 16:25'], ['Sing unto the LORD; for he hath done excellent things: this is known in all the earth.', 'Isaiah 12:5'],
-  ['Because thy lovingkindness is better than life, my lips shall praise thee.', 'Psalm 63:3'], ['Let the word of Christ dwell in you richly in all wisdom.', 'Colossians 3:16'],
-  ['Rejoice in the Lord alway: and again I say, Rejoice.', 'Philippians 4:4'], ['O taste and see that the LORD is good: blessed is the man that trusteth in him.', 'Psalm 34:8'], ['Enter into his gates with thanksgiving, and into his courts with praise.', 'Psalm 100:4'],
+  ['I am the bread of life. Whoever comes to me will never go hungry, and whoever believes in me will never be thirsty.', 'John 6:35', 'NIV'],
+  ['Ako ang tinapay na nagbibigay-buhay. Ang lumalapit sa akin ay hindi na magugutom, at ang sumasampalataya sa akin ay hindi na mauuhaw.', 'Juan 6:35', 'MBB'],
+  ['Come, let us sing for joy to the Lord; let us shout aloud to the Rock of our salvation.', 'Psalm 95:1', 'NIV'],
+  ['Halina at awitan natin si Yahweh nang may kagalakan; purihin natin nang malakas ang Bato ng ating kaligtasan.', 'Awit 95:1', 'MBB'],
+  ['Worship the Lord with gladness; come before him with joyful songs.', 'Psalm 100:2', 'NIV'],
+  ['Si Yahweh ay inyong paglingkuran nang may kagalakan; lumapit kayo sa kanya na umaawit ng papuri.', 'Awit 100:2', 'MBB'],
+  ['Sing to the Lord a new song; sing to the Lord, all the earth.', 'Psalm 96:1', 'NIV'],
+  ['Umawit kayo kay Yahweh ng bagong awit; umawit kayo kay Yahweh, buong sanlibutan!', 'Awit 96:1', 'MBB'],
+  ['Let everything that has breath praise the Lord. Praise the Lord.', 'Psalm 150:6', 'NIV'],
+  ['Purihin si Yahweh ng lahat ng may hininga! Purihin si Yahweh!', 'Awit 150:6', 'MBB'],
+  ['Sing to him a new song; play skillfully, and shout for joy.', 'Psalm 33:3', 'NIV'],
+  ['Awitan ninyo siya ng bagong awit; tugtugin nang mahusay at sumigaw sa galak.', 'Awit 33:3', 'MBB'],
+  ['Shout for joy to the Lord, all the earth, burst into jubilant song with music.', 'Psalm 98:4', 'NIV'],
+  ['Buong daigdig, sumigaw kayo sa galak kay Yahweh; magalak at umawit ng papuri!', 'Awit 98:4', 'MBB'],
+  ['I will sing to the Lord all my life; I will sing praise to my God as long as I live.', 'Psalm 104:33', 'NIV'],
+  ['Aawit ako kay Yahweh habang ako\'y nabubuhay; pupurihin ko ang aking Diyos habang ako\'y may hininga.', 'Awit 104:33', 'MBB'],
+  ['I will extol the Lord at all times; his praise will always be on my lips.', 'Psalm 34:1', 'NIV'],
+  ['Laging pupurihin si Yahweh sa lahat ng oras; hindi mawawala sa aking labi ang papuri sa kanya.', 'Awit 34:1', 'MBB'],
+  ['Enter his gates with thanksgiving and his courts with praise; give thanks to him and praise his name.', 'Psalm 100:4', 'NIV'],
+  ['Pumasok kayo sa kanyang templo nang may pasasalamat, at sa kanyang bulwagan nang may pagpupuri.', 'Awit 100:4', 'MBB'],
+  ['Praise the Lord, my soul; all my inmost being, praise his holy name.', 'Psalm 103:1', 'NIV'],
+  ['Purihin mo si Yahweh, O kaluluwa ko; purihin ng buo kong katauhan ang banal niyang pangalan.', 'Awit 103:1', 'MBB'],
+  ['Because your love is better than life, my lips will glorify you.', 'Psalm 63:3', 'NIV'],
+  ['Ang pag-ibig mo ay higit pang mahalaga kaysa buhay, kaya\'t pupurihin ka ng aking mga labi.', 'Awit 63:3', 'MBB'],
+  ['Sing to the Lord, for he has done glorious things; let this be known to all the world.', 'Isaiah 12:5', 'NIV'],
+  ['Umawit kayo kay Yahweh sapagkat kamangha-mangha ang kanyang mga ginawa; ipaalam ito sa buong daigdig.', 'Isaias 12:5', 'MBB'],
+  ['Through Jesus, therefore, let us continually offer to God a sacrifice of praise—the fruit of lips that openly profess his name.', 'Hebrews 13:15', 'NIV'],
+  ['Kaya nga, sa pamamagitan ni Jesus ay lagi tayong maghandog ng papuri sa Diyos bilang hain ng mga labing nagpapahayag ng kanyang pangalan.', 'Hebreo 13:15', 'MBB'],
+  ['Let the message of Christ dwell among you richly... singing to God with gratitude in your hearts.', 'Colossians 3:16', 'NIV'],
+  ['Hayaan ninyong ang salita ni Cristo ay manatili nang sagana sa inyo habang umaawit kayo nang may pasasalamat sa Diyos.', 'Colosas 3:16', 'MBB'],
+  ['Rejoice in the Lord always. I will say it again: Rejoice!', 'Philippians 4:4', 'NIV'],
+  ['Magalak kayong lagi sa Panginoon. Inuulit ko, magalak kayo!', 'Filipos 4:4', 'MBB'],
+  ['The Lord is my strength and my shield; my heart trusts in him, and he helps me. My heart leaps for joy, and with my song I praise him.', 'Psalm 28:7', 'NIV'],
+  ['Give praise to the Lord, proclaim his name; make known among the nations what he has done.', '1 Chronicles 16:8', 'NIV'],
+  ['Speaking to one another with psalms, hymns, and songs from the Spirit. Sing and make music from your heart to the Lord.', 'Ephesians 5:19', 'NIV'],
+  ['Taste and see that the Lord is good; blessed is the one who takes refuge in him.', 'Psalm 34:8', 'NIV'],
 ];
-export function Verse() { const d = new Date(), n = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) % VERSES.length, [t, ref] = VERSES[n]; return <figure class="verse"><blockquote>{t}</blockquote><figcaption>{ref}, KJV</figcaption></figure>; }
+export function Verse() {
+  const d = new Date();
+  // Changes cleanly every weekend (Saturday–Friday window) in sync for the whole church team.
+  const utcDay = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+  const weekendIndex = Math.floor((utcDay + 1) / 7);
+  // Deterministic shuffle per cycle so English (NIV) and Tagalog (MBB) praise verses alternate unpredictably.
+  const n = (weekendIndex * 7 + 3) % VERSES.length;
+  const [t, ref, ver] = VERSES[n];
+  return <figure class="verse"><blockquote>“{t}”</blockquote><figcaption>{ref}, {ver}</figcaption></figure>;
+}
 
 /* ---------- first steps for someone new ---------- */
 export function FirstSteps({ songs, sets, onPlan, onAdd }) {
@@ -175,7 +214,7 @@ export function Finder({ onClose, onAdd }) {
   const pages = [
     ['Toggle drone pad', 'pad', () => { if (pad.on) pad.stop(); else pad.play(pad.root ?? 0); toast(pad.on ? 'Drone pad on' : 'Drone pad off'); }, 'Command'],
     ['Saved tracks & storage', 'saved', () => go('/storage'), 'Page'],
-    ['Add a new song', 'plus', () => onAdd?.(''), 'Command'],
+    ...(onAdd ? [['Add a new song', 'plus', () => onAdd(''), 'Command']] : []),
     ['Tuner and metronome', 'tune', () => panel.set('tools'), 'Tool'],
     ['Preferences', 'gear', () => panel.set('settings'), 'Settings'],
     ['Team & messages', 'users', () => go('/team'), 'Page'],
@@ -186,7 +225,7 @@ export function Finder({ onClose, onAdd }) {
   const list = q.trim() ? found : [...(sets || []).filter(s => s.date >= today()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3).map(s => [s.title, 'list', () => go('/setlists/' + s.id), day(s.date)]), ...pages];
   const pick = r => { onClose(); r[2](); };
   return <Modal title="Find" onClose={onClose} class="tall finder"><label class="searchbox"><Icon n="search" /><input autoFocus type="search" enterKeyHint="go" aria-label="Find a song or setlist" placeholder="Song, setlist or a line of the words" value={q} onInput={e => { setQ(e.target.value); setI(0); }} onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); setI(Math.min(list.length - 1, i + 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setI(Math.max(0, i - 1)); } if (e.key === 'Enter' && list[i]) { e.preventDefault(); pick(list[i]); } }} /></label>
-    {list.length ? <ul class="list">{list.map((r, n) => <li key={n}><button class={'item hitbtn' + (n === i ? ' sel' : '')} onClick={() => pick(r)}><Icon n={r[1]} /><span class="names"><b>{r[0]}</b>{r[3] && <span>{r[3]}</span>}</span>{r[4] && <span class="keytag">{r[4]}</span>}</button></li>)}</ul> : <Empty title="Nothing found"><button class="main" onClick={() => { onClose(); onAdd(q); }}>Add "{q}" as a song</button></Empty>}</Modal>;
+    {list.length ? <ul class="list">{list.map((r, n) => <li key={n}><button class={'item hitbtn' + (n === i ? ' sel' : '')} onClick={() => pick(r)}><Icon n={r[1]} /><span class="names"><b>{r[0]}</b>{r[3] && <span>{r[3]}</span>}</span>{r[4] && <span class="keytag">{r[4]}</span>}</button></li>)}</ul> : <Empty title="Nothing found">{onAdd && <button class="main" onClick={() => { onClose(); onAdd(q); }}>Add "{q}" as a song</button>}</Empty>}</Modal>;
 }
 
 /* ---------- what we've been singing ---------- */

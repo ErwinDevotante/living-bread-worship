@@ -95,7 +95,7 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
   if (origin) {
     clearTimeout(relayTimer);
     relayTimer = setTimeout(() => {
-      const body = JSON.stringify({ state: safeState, remotePin, sections: sections.slice(0, 16) });
+      const body = JSON.stringify({ state: safeState, remotePin, pin: remotePin, sections: sections.slice(0, 16) });
       fetch(`${origin}/api/booth-state/${encodeURIComponent(setId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

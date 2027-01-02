@@ -54,7 +54,7 @@ export function isLeaderOrAdmin(appRole = '') {
 
 export function canManageRecord(rec, u, appRole = '') {
   if (!u?.uid || !rec) return false;
-  return rec.ownerId === u.uid || isLeaderOrAdmin(appRole);
+  return isLeaderOrAdmin(appRole);
 }
 
 /* ---------- Smart Title Case ---------- */

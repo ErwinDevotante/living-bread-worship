@@ -21,9 +21,10 @@ const ENTITY_MAP = {
 };
 
 export function decodeHtml(str = '') {
+  const safePoint = cp => (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ');
   return String(str || '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 32))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10) || 32))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => safePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => safePoint(parseInt(d, 10)))
     .replace(/&([a-z]+);/gi, (m, k) => ENTITY_MAP[k.toLowerCase()] ?? m);
 }
 
@@ -110,6 +111,7 @@ async function searchGuitareTab(q) {
 }
 
 async function searchGenericDirectory(domain, q) {
+  if (!isSafeHttpUrl(`https://${domain}`)) return [];
   const tokens = q.toLowerCase().split(/\s+/).filter(w => w.length > 1);
   // Try WordPress JSON search first
   try {
@@ -222,9 +224,21 @@ export async function searchChordDirectories(query, domains = []) {
 
 export async function fetchChordChart(rawUrl) {
   if (!isSafeHttpUrl(rawUrl)) throw new Error('Invalid or blocked chord URL.');
-  const u = new URL(rawUrl);
-  const res = await fetch(u.toString(), { headers: UA, signal: AbortSignal.timeout(8500) });
-  if (!res.ok) throw new Error(`Site returned status ${res.status}. Try another result or paste manually.`);
+  let u = new URL(rawUrl);
+  let res;
+  for (let hop = 0; hop < 4; hop++) {
+    res = await fetch(u.toString(), { headers: UA, redirect: 'manual', signal: AbortSignal.timeout(8500) });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error('Invalid redirect from chord site.');
+      const next = new URL(loc, u).toString();
+      if (!isSafeHttpUrl(next)) throw new Error('Redirect target was blocked for safety.');
+      u = new URL(next);
+      continue;
+    }
+    break;
+  }
+  if (!res || !res.ok) throw new Error(`Site returned status ${res?.status || 0}. Try another result or paste manually.`);
   const html = await res.text();
 
   // Ultimate Guitar dedicated extractor (preserves [ch]...[/ch] spacing over lyrics cleanly)
