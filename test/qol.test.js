@@ -171,6 +171,41 @@ test('splitMedleyParts detects slash, pipe, and plus medleys and restedSongs cre
   assert.deepEqual(res.map(r => r.song.id), ['s2']);
 });
 
-test('validatePrefsBackup keeps notificationsEnabled', () => {
-  assert.deepEqual(validatePrefsBackup({ notificationsEnabled: true, foo: 'bar' }), { notificationsEnabled: true });
+test('validatePrefsBackup keeps notificationsEnabled and ecoMode', () => {
+  assert.deepEqual(validatePrefsBackup({ notificationsEnabled: true, ecoMode: true, foo: 'bar' }), { notificationsEnabled: true, ecoMode: true });
 });
+
+test('reconcileSetlistItem forceSync pushes library edits and preserves custom transposed setlist keys', async () => {
+  const { reconcileSetlistItem } = await import('../src/app/qol-utils.js');
+  const libSong = {
+    id: 's1',
+    title: 'Goodness of God',
+    artist: 'Bethel Music',
+    key: 'G',
+    bpm: 64,
+    youtube: 'abc12345678',
+    chart: '[Verse]\n[G]I love You Lord',
+    topic: 'faithfulness',
+  };
+  const byId = new Map([['s1', libSong]]);
+  const byNorm = new Map([['goodness of god', libSong]]);
+  // Standard item in same key updates directly
+  const sameKey = reconcileSetlistItem({ id: 'i1', songId: 's1', title: 'Goodness of God', key: 'G', origKey: 'G', chart: 'old chart', bpm: 60 }, byId, byNorm, { forceSync: true });
+  assert.equal(sameKey.changed, true);
+  assert.equal(sameKey.chart, libSong.chart);
+  assert.equal(sameKey.bpm, 64);
+  assert.equal(sameKey.youtube, 'abc12345678');
+
+  // Transposed setlist copy keeps custom service key while transforming new chart
+  const transposed = reconcileSetlistItem(
+    { id: 'i2', songId: 's1', title: 'Goodness of God', key: 'A', origKey: 'G', chart: '[Verse]\n[A]Old' },
+    byId,
+    byNorm,
+    { forceSync: true, transpose: (txt, from, to) => txt.replace(`[${from}]`, `[${to}]`) },
+  );
+  assert.equal(transposed.changed, true);
+  assert.equal(transposed.key, 'A');
+  assert.equal(transposed.origKey, 'G');
+  assert.equal(transposed.chart, '[Verse]\n[A]I love You Lord');
+});
+

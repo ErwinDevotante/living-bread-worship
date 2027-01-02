@@ -336,9 +336,9 @@ export function wrapObsLowerThird(text = '', maxLineChars = 54) {
 
 /**
  * Builds scripture slides with optional dual-version support ('tl' | 'en' | 'bilingual').
- * Each verse (or natural chunk of a very long verse) is queued as its own slide.
+ * Defaults to wholeVerse=true so each full verse fits on one slide via auto-fit typography.
  */
-export function buildDualScriptureSlides(refLabel = '', primaryVerses = [], secondaryVerses = [], langMode = 'tl', maxChars = 150) {
+export function buildDualScriptureSlides(refLabel = '', primaryVerses = [], secondaryVerses = [], langMode = 'tl', maxChars = 150, wholeVerse = true) {
   const secMap = new Map((secondaryVerses || []).map(v => [Number(v.n), String(v.text || '').trim()]));
   const chosenPrimary = langMode === 'en' && secondaryVerses?.length ? secondaryVerses : primaryVerses;
   const parts = [];
@@ -346,7 +346,7 @@ export function buildDualScriptureSlides(refLabel = '', primaryVerses = [], seco
     const clean = String(v?.text || '').replace(/\s+/g, ' ').trim();
     if (!clean) continue;
     const prefix = chosenPrimary.length > 1 ? `${v.n} ` : '';
-    const chunks = chunkVerseText(prefix + clean, maxChars);
+    const chunks = wholeVerse ? [prefix + clean] : chunkVerseText(prefix + clean, maxChars);
     const secText = langMode === 'bilingual' ? (secMap.get(Number(v.n)) || '') : '';
     for (let ci = 0; ci < chunks.length; ci++) {
       parts.push({
@@ -368,8 +368,8 @@ export function buildDualScriptureSlides(refLabel = '', primaryVerses = [], seco
   }));
 }
 
-export function buildScriptureSlides(refLabel = '', verses = [], maxChars = 128) {
-  return buildDualScriptureSlides(refLabel, verses, [], 'tl', maxChars).map(({ kind: _k, secondary: _s, ...s }) => s);
+export function buildScriptureSlides(refLabel = '', verses = [], maxChars = 128, wholeVerse = false) {
+  return buildDualScriptureSlides(refLabel, verses, [], 'tl', maxChars, wholeVerse).map(({ kind: _k, secondary: _s, ...s }) => s);
 }
 
 /**

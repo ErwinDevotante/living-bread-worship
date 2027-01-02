@@ -61,7 +61,8 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
   const s = state || makeBroadcastState();
   const mode = s.mode || 'normal';
   const kind = s.kind || 'song';
-  const isMotion = !s.bgImage && (BACKGROUNDS.find(b => b.id === s.bg)?.type === 'motion');
+  const isEco = typeof document !== 'undefined' && document.documentElement?.dataset?.eco !== '0';
+  const isMotion = !isEco && !s.bgImage && (BACKGROUNDS.find(b => b.id === s.bg)?.type === 'motion');
   const style = mode === 'black' ? { background: '#000' } : bgStyle(s.bg, s.bgImage);
   const fitSig = `${s.seq}|${kind}|${mode}|${s.heading || ''}|${s.footer || ''}|${(s.lines || []).join('\n')}|${(s.secondary || []).join('\n')}`;
 
@@ -76,13 +77,13 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
       const w = box.clientWidth;
       const h = box.clientHeight;
       if (w < 60 || h < 60) return;
-      let lo = 20;
+      let lo = 16;
       let hi = Math.max(44, Math.min(180, Math.round(h * 0.25)));
       let best = lo;
       for (let i = 0; i < 9 && lo <= hi; i++) {
         const mid = (lo + hi) >> 1;
         el.style.setProperty('--fit-px', `${mid}px`);
-        if (el.scrollWidth <= w * 0.90 && el.scrollHeight <= h * 0.84) {
+        if (el.scrollWidth <= w * 0.90 && el.scrollHeight <= h * 0.86) {
           best = mid;
           lo = mid + 1;
         } else {
@@ -143,11 +144,7 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
       ) : kind === 'scripture' ? (
         <div ref={fitRef} class="lbw-slide-text is-scripture" key={s.seq}>
           {(s.lines || []).map((l, i) => <p key={i}>{l}</p>)}
-          {s.heading && (
-            <small class="lbw-ref">
-              {s.heading}{s.total > 1 ? ` · ${s.part}/${s.total}` : ''}
-            </small>
-          )}
+          {s.heading && <small class="lbw-ref">{s.heading}</small>}
         </div>
       ) : (
         <div ref={fitRef} class="lbw-slide-text" key={s.seq}>
@@ -174,7 +171,15 @@ export function ProjectorPage({ id, itemId }) {
   const [soloIdx, setSoloIdx] = useState(0);
   const [soloMode, setSoloMode] = useState('normal');
   const [exitVisible, setExitVisible] = useState(false);
+  const [fsNeeded, setFsNeeded] = useState(false);
   const wakeRef = useRef();
+
+  // Distinguish projector window title from the Booth console window
+  useEffect(() => {
+    const prev = document.title;
+    document.title = 'Projector Output — Screen 2';
+    return () => { document.title = prev; };
+  }, []);
 
   const items = set?.items || [];
   const soloItem = items.find(x => x.id === itemId) || items[0];
@@ -213,21 +218,33 @@ export function ProjectorPage({ id, itemId }) {
           const target = det?.screens?.find(s => s !== det.currentScreen) || det?.currentScreen;
           if (target) {
             await document.documentElement.requestFullscreen({ screen: target });
+            setFsNeeded(false);
             return;
           }
         }
         await document.documentElement.requestFullscreen();
-      } catch { /* browsers may require a click inside the new window */ }
+        setFsNeeded(false);
+      } catch {
+        setFsNeeded(true);
+      }
     };
+    const onFsChange = () => {
+      if (document.fullscreenElement) setFsNeeded(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    let t = null;
     if (params.get('fs') === '1') {
-      const t = setTimeout(() => tryFull(true), 120);
-      return () => clearTimeout(t);
+      t = setTimeout(() => tryFull(true), 120);
     }
     const onWinMsg = e => {
       if (e.origin === location.origin && e.data?.type === 'enter-fullscreen') tryFull(!!e.data.targetScreen);
     };
     addEventListener('message', onWinMsg);
-    return () => removeEventListener('message', onWinMsg);
+    return () => {
+      clearTimeout(t);
+      removeEventListener('message', onWinMsg);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
   }, []);
 
   // Screen wake lock
@@ -284,12 +301,17 @@ export function ProjectorPage({ id, itemId }) {
       class="lbw-projector"
       onPointerMove={wakeExit}
       onClick={() => {
-        if (!document.fullscreenElement && new URLSearchParams(location.search).get('fs') === '1') {
-          document.documentElement.requestFullscreen?.().catch(() => {});
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().then(() => setFsNeeded(false)).catch(() => {});
         }
       }}
     >
       <SlideCanvas state={active} />
+      {fsNeeded && (
+        <div class="lbw-proj-fs-hint" role="status">
+          Tap anywhere for fullscreen (F11)
+        </div>
+      )}
       <button
         type="button"
         class={'lbw-proj-exit' + (exitVisible ? ' show' : '')}
@@ -311,8 +333,8 @@ export function ObsPage({ id }) {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const forcedStyle = params.get('style'); // 'lower' | 'full' | null (follow booth)
   const bgParam = params.get('bg') === 'green' ? 'green' : 'transparent';
-  const u = user.use();
-  const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
+  // Read public slide-only projection so OBS Studio Browser Source works with zero Firebase login.
+  const cloudLive = useDoc(!isLocal && id ? `obsLive/${id}` : null);
   const [localState, setLocalState] = useState(() => readLocalSnapshot(id));
   const [pdfSrc, setPdfSrc] = useState('');
 
@@ -400,7 +422,6 @@ export function ObsPage({ id }) {
                 {state.secondary?.[0] && <p class="lbw-lt-sub">{state.secondary[0]}</p>}
                 <div class="lbw-lt-meta">
                   <span>{state.heading}</span>
-                  {state.total > 1 && <span class="lbw-lt-part">{state.part} / {state.total}</span>}
                 </div>
               </>
             ) : state.kind === 'announcement' ? (

@@ -8,8 +8,10 @@ import * as M from './music.js';
 import { arrange } from './flow.js';
 import { useSet } from './pins.js';
 import { isLocal } from './store.js';
+import { companionApiOrigin, getCompanionUrl, isLocalHostOrigin, probeCompanion, subscribeCompanionHealth } from './local-server.js';
 import { QR } from './extras.jsx';
-import { Icon, Link, Loading, Modal, go, toast, useDoc, useList, user } from './ui.jsx';
+import { SlatCross } from './stage-art.jsx';
+import { Icon, Link, Loading, Modal, go, prefs, setPref, toast, useDoc, useList, user } from './ui.jsx';
 import { SlideCanvas } from './booth-display.jsx';
 import {
   BACKGROUNDS,
@@ -42,6 +44,7 @@ import {
   subscribeLocalRelay,
 } from './booth-sync.js';
 import {
+  DEFAULT_ANNOUNCEMENTS,
   deleteBible,
   deletePdfDeck,
   getBibleChapter,
@@ -110,6 +113,161 @@ function formatElapsed(sec) {
   return sec < 0 ? `-${base}` : base;
 }
 
+function OperatorClock({ targetMin, onTargetMin }) {
+  const [wallNow, setWallNow] = useState(() => Date.now());
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [timerElapsed, setTimerElapsed] = useState(0);
+
+  useEffect(() => {
+    let t = null;
+    const tick = () => {
+      if (document.hidden) return;
+      setWallNow(Date.now());
+      if (timerRunning) setTimerElapsed(e => e + 1);
+    };
+    const start = () => {
+      clearInterval(t);
+      if (!document.hidden) t = setInterval(tick, 1000);
+    };
+    const onVis = () => {
+      if (document.hidden) clearInterval(t);
+      else { setWallNow(Date.now()); start(); }
+    };
+    start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+  }, [timerRunning]);
+
+  const targetSec = Math.max(60, targetMin * 60);
+  const remainSec = targetSec - timerElapsed;
+  const timerTone = remainSec < 0 ? 'over' : remainSec <= 300 ? 'warn' : '';
+
+  return (
+    <div class="lbw-op-clock" title="Operator-only clock & timer (hidden from Projector & OBS)">
+      <span class="lbw-op-wall">{formatClock(wallNow)}</span>
+      <span class={'lbw-op-timer ' + timerTone}>
+        {formatElapsed(timerElapsed)} / {targetMin}m
+      </span>
+      <button type="button" class="lbw-mini-btn" onClick={() => setTimerRunning(r => !r)} aria-label={timerRunning ? 'Pause service timer' : 'Start service timer'}>
+        <Icon n={timerRunning ? 'pause' : 'play'} />
+      </button>
+      <button type="button" class="lbw-mini-btn" onClick={() => { setTimerRunning(false); setTimerElapsed(0); }} title="Reset timer">↺</button>
+      <input
+        type="number"
+        min="5"
+        max="300"
+        class="lbw-op-target"
+        value={targetMin}
+        onInput={e => onTargetMin(Math.max(5, Math.min(300, Number(e.target.value) || 90)))}
+        aria-label="Target service minutes"
+      />
+    </div>
+  );
+}
+
+function BoothSettingsModal({
+  onClose,
+  showOperatorClock,
+  onShowOperatorClock,
+  wholeVerseSlides,
+  onWholeVerseSlides,
+  defaultAnnounceFooter,
+  onDefaultAnnounceFooter,
+  autoLaunch,
+  onAutoLaunch,
+  previewMode,
+  onPreviewMode,
+  linesPerSlide,
+  onLinesPerSlide,
+  obsMode,
+  onObsMode,
+  obsBg,
+  onObsBg,
+}) {
+  const eco = prefs.use().ecoMode !== false;
+  return (
+    <Modal title="Tech Booth Settings" onClose={onClose} wide>
+      <div class="col">
+        <label class="switch">
+          <input type="checkbox" checked={eco} onChange={e => setPref({ ecoMode: e.target.checked })} />
+          <span>
+            <b>Minimal resource mode (Eco)</b>
+            <small>Disables blur, heavy glass shadows, and motion backgrounds so church laptops run fast and quiet.</small>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" checked={!!showOperatorClock} onChange={e => onShowOperatorClock(e.target.checked)} />
+          <span>
+            <b>Show operator clock &amp; service timer</b>
+            <small>Optional timer bar in Booth header (off by default to save CPU). Hidden from Projector &amp; OBS.</small>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" checked={wholeVerseSlides !== false} onChange={e => onWholeVerseSlides(e.target.checked)} />
+          <span>
+            <b>Always fit whole Bible verse on one slide</b>
+            <small>Keeps every full verse together using automatic font sizing instead of splitting words onto a second slide.</small>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" checked={!!previewMode} onChange={e => onPreviewMode(e.target.checked)} />
+          <span>
+            <b>Preview / Program two-step mode</b>
+            <small>Stage next slide in Preview before pressing Space / Go Live to send it on air.</small>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" checked={!!autoLaunch} onChange={e => onAutoLaunch(e.target.checked)} />
+          <span>
+            <b>Auto-launch Projector on Display 2</b>
+            <small>Opens the Screen 2 projector window automatically when Display 2 permission is granted.</small>
+          </span>
+        </label>
+
+        <div class="prefs-grid2">
+          <label class="field">
+            <span>Song lines per slide</span>
+            <select value={linesPerSlide} onChange={e => onLinesPerSlide(Number(e.target.value))}>
+              <option value={2}>2 lines</option>
+              <option value={3}>3 lines</option>
+              <option value={4}>4 lines</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Default OBS layout</span>
+            <select value={obsMode} onChange={e => onObsMode(e.target.value)}>
+              <option value="lower">Lower-Third Banner</option>
+              <option value="full">Full Screen Slide</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Default OBS canvas</span>
+            <select value={obsBg} onChange={e => onObsBg(e.target.value)}>
+              <option value="transparent">Transparent (Alpha)</option>
+              <option value="green">Chroma Green Screen</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Default announcement footer</span>
+            <input value={defaultAnnounceFooter} onInput={e => onDefaultAnnounceFooter(e.target.value)} placeholder="Jesus the Living Bread Church" />
+          </label>
+        </div>
+
+        <div class="hint col">
+          <b>Windows Screen 2 &amp; Alt+Tab Tip</b>
+          <small>
+            The Screen 2 window is titled &ldquo;Projector Output — Screen 2&rdquo; and opens full-size to cover the extended display.
+            For zero Windows taskbar peeking over the projector, turn off &ldquo;Show taskbar on all displays&rdquo; in Windows Settings → Personalization → Taskbar.
+          </small>
+        </div>
+      </div>
+      <footer>
+        <button type="button" class="main" onClick={onClose}>Done</button>
+      </footer>
+    </Modal>
+  );
+}
+
 const VIRTUAL_BOOTH_IDS = new Set(['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default']);
 
 export function BoothPage({ id }) {
@@ -120,73 +278,129 @@ export function BoothPage({ id }) {
   const allSongs = useList('songs', u ? { order: ['updatedAt', 'desc'], limit: 400 } : { where: [['public', '==', true]], order: ['updatedAt', 'desc'], limit: 300 });
   const cloudLive = useDoc(!isLocal && u && id ? `live/${id}` : null);
   const [homeInstallReady, setHomeInstallReady] = useState(false);
-  useEffect(() => subscribeInstallReady(setHomeInstallReady), []);
+  const [homeSettingsOpen, setHomeSettingsOpen] = useState(false);
+  const [homePrefs, setHomePrefs] = useState(null);
+  const [homePreview, setHomePreview] = useState(() => localStorage.getItem('livingbread:booth:pvmode') !== '0');
+  const [homeLines, setHomeLines] = useState(() => Number(localStorage.getItem('livingbread:booth:lines') || 3));
+  const [homeObsMode, setHomeObsMode] = useState(() => localStorage.getItem('livingbread:booth:obs') || 'lower');
+  const [homeObsBg, setHomeObsBg] = useState(() => (localStorage.getItem('livingbread:booth:obsbg') === 'green' ? 'green' : 'transparent'));
+  const [homeAutoLaunch, setHomeAutoLaunch] = useState(() => localStorage.getItem('livingbread:booth:autolaunch') === '1');
+  useEffect(() => {
+    const off = subscribeInstallReady(setHomeInstallReady);
+    loadBoothPrefs().then(setHomePrefs);
+    return off;
+  }, []);
 
   if (!id) {
     return (
       <div class="lbw-booth-home">
-        <header class="lbw-home-header">
-          <div>
-            <h1>JLBC Tech Booth</h1>
-            <p>Standalone console for live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and offline scripture slides.</p>
+        {isLocal && (
+          <div class="lbw-local-banner" role="status">
+            <span><b>Local Relay Mode (no Firebase config):</b> This browser is showing local sample data instead of your cloud church library. Open <a href="https://lbw.tulpho.workers.dev/booth" rel="noreferrer">lbw.tulpho.workers.dev/booth</a> for your real songs &amp; setlists.</span>
           </div>
-          <div class="lbw-home-actions">
-            {homeInstallReady && (
-              <button type="button" class="btn ghost" onClick={() => promptDesktopInstall()}>
-                <Icon n="download" /> Install Tech Booth
-              </button>
-            )}
-            <Link to="/booth/global-free" class="btn primary big"><Icon n="tv" /> Open Free Blank Slate</Link>
+        )}
+        <header class="lbw-booth-hero">
+          <div class="lbw-hero-brand">
+            <img src="/logo-small.webp" alt="Jesus the Living Bread Church Crest" class="lbw-hero-crest" />
+            <div class="lbw-hero-copy">
+              <span class="lbw-hero-kicker">JESUS THE LIVING BREAD CHURCH</span>
+              <h1>JLBC Tech Booth</h1>
+              <p>Sanctuary presentation console for HDMI Screen 2 projection, transparent OBS lower-thirds, dual-version Bible slides, and live stage whispers.</p>
+              <div class="lbw-hero-sched">
+                <span>Sunday Worship · 9:30 AM</span>
+                <span>Midweek Prayer · Wed 7:00 PM</span>
+              </div>
+              <div class="lbw-home-actions">
+                <Link to="/booth/global-free" class="btn primary big"><Icon n="tv" /> Open Free Blank Slate</Link>
+                <button type="button" class="btn ghost" onClick={() => setHomeSettingsOpen(true)}>
+                  <Icon n="gear" /> Booth Settings
+                </button>
+                {homeInstallReady && (
+                  <button type="button" class="btn ghost" onClick={() => promptDesktopInstall()}>
+                    <Icon n="download" /> Install Tech Booth
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          <div class="lbw-hero-art" aria-hidden="true">
+            <SlatCross id="bh" />
           </div>
         </header>
 
         <div class="lbw-home-grid">
           <div class="lbw-home-card">
-            <h3>Select a Setlist to Control</h3>
-            <p>Choose an upcoming or past worship lineup to run lyrics, scripture, announcements, and countdowns.</p>
+            <div class="lbw-card-head">
+              <h3>Worship Service Setlists</h3>
+              <span class="lbw-card-count">{setlists?.length || 0}</span>
+            </div>
+            <p>Select a Sunday or midweek lineup to launch projector, OBS lower-thirds, and stage cues.</p>
             {setlists?.length ? (
               <div class="lbw-setlist-picker-list">
                 {setlists.map(s => (
                   <div key={s.id} class="lbw-pick-item">
                     <div>
                       <strong>{s.title || 'Worship Service Lineup'}</strong>
-                      <small>{s.date ? new Date(s.date).toLocaleDateString() : ''} · {s.items?.length || 0} items</small>
+                      <small>{s.date ? new Date(s.date).toLocaleDateString() : 'No date'} · {s.items?.length || 0} items</small>
                     </div>
                     <Link to={`/booth/${s.id}`} class="btn primary">Launch Booth</Link>
                   </div>
                 ))}
               </div>
             ) : (
-              <p class="quiet">No setlists found. Create one in Setlists or launch a blank session.</p>
+              <p class="quiet">No setlists found. Create one in Setlists or launch a blank session above.</p>
             )}
           </div>
 
           <div class="lbw-home-card">
-            <h3>Quick Launch Tools</h3>
+            <h3>Sanctuary Quick Launch</h3>
+            <p>Jump straight into pre-service timers, Bible reading, announcements, or imported slide decks.</p>
             <div class="lbw-quick-tiles">
               <button type="button" class="lbw-tile" onClick={() => go('/booth/countdown-default')}>
                 <Icon n="clock" />
                 <strong>Countdown Timer</strong>
-                <small>Preset service start countdown</small>
+                <small>Pre-service countdown clock</small>
               </button>
               <button type="button" class="lbw-tile" onClick={() => go('/booth/bible-default')}>
                 <Icon n="book" />
                 <strong>Scripture Reader</strong>
-                <small>Tagalog/English Bible chapters</small>
+                <small>Whole-verse Tagalog / English slides</small>
               </button>
               <button type="button" class="lbw-tile" onClick={() => go('/booth/announce-default')}>
                 <Icon n="megaphone" />
-                <strong>Announcements</strong>
-                <small>Midweek & youth schedules</small>
+                <strong>Announcements Editor</strong>
+                <small>Create &amp; save church slide presets</small>
               </button>
               <button type="button" class="lbw-tile" onClick={() => go('/booth/pdf-default')}>
                 <Icon n="file" />
                 <strong>PDF Slide Deck</strong>
-                <small>Import presentation slides</small>
+                <small>Sermon &amp; Canva slide decks</small>
               </button>
             </div>
           </div>
         </div>
+
+        {homeSettingsOpen && homePrefs && (
+          <BoothSettingsModal
+            onClose={() => setHomeSettingsOpen(false)}
+            showOperatorClock={homePrefs.showOperatorClock}
+            onShowOperatorClock={v => { setHomePrefs(p => ({ ...p, showOperatorClock: v })); saveBoothPrefs({ showOperatorClock: v }); }}
+            wholeVerseSlides={homePrefs.wholeVerseSlides}
+            onWholeVerseSlides={v => { setHomePrefs(p => ({ ...p, wholeVerseSlides: v })); saveBoothPrefs({ wholeVerseSlides: v }); }}
+            defaultAnnounceFooter={homePrefs.defaultAnnounceFooter}
+            onDefaultAnnounceFooter={v => { setHomePrefs(p => ({ ...p, defaultAnnounceFooter: v })); saveBoothPrefs({ defaultAnnounceFooter: v }); }}
+            autoLaunch={homeAutoLaunch}
+            onAutoLaunch={v => { setHomeAutoLaunch(v); localStorage.setItem('livingbread:booth:autolaunch', v ? '1' : '0'); }}
+            previewMode={homePreview}
+            onPreviewMode={v => { setHomePreview(v); localStorage.setItem('livingbread:booth:pvmode', v ? '1' : '0'); }}
+            linesPerSlide={homeLines}
+            onLinesPerSlide={v => { setHomeLines(v); localStorage.setItem('livingbread:booth:lines', String(v)); }}
+            obsMode={homeObsMode}
+            onObsMode={v => { setHomeObsMode(v); localStorage.setItem('livingbread:booth:obs', v); }}
+            obsBg={homeObsBg}
+            onObsBg={v => { setHomeObsBg(v); localStorage.setItem('livingbread:booth:obsbg', v); }}
+          />
+        )}
       </div>
     );
   }
@@ -218,21 +432,29 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
   const [bgImage, setBgImage] = useState('');
   const [autoLaunch, setAutoLaunch] = useState(() => localStorage.getItem('livingbread:booth:autolaunch') === '1');
 
-  // Operator-only clock & service timer (strictly excluded from /show and /obs)
-  const [wallNow, setWallNow] = useState(() => Date.now());
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerElapsed, setTimerElapsed] = useState(0);
+  // Operator-only timer target & optional clock toggle (off by default to save resources)
+  const [showOperatorClock, setShowOperatorClock] = useState(false);
+  const [wholeVerseSlides, setWholeVerseSlides] = useState(true);
+  const [defaultAnnounceFooter, setDefaultAnnounceFooter] = useState('Jesus the Living Bread Church');
+  const [savedAnnouncements, setSavedAnnouncements] = useState(DEFAULT_ANNOUNCEMENTS);
   const [timerTargetMin, setTimerTargetMin] = useState(() => Number(localStorage.getItem('livingbread:booth:targetmin') || 90));
 
   // Left workspace tabs & modals
-  const [leftTab, setLeftTab] = useState(() => (id === 'bible-default' ? 'scripture' : id === 'pdf-default' ? 'pdf' : 'queue'));
+  const [leftTab, setLeftTab] = useState(() => (id === 'bible-default' ? 'scripture' : id === 'pdf-default' ? 'pdf' : id === 'announce-default' ? 'announce' : 'queue'));
   const [songQ, setSongQ] = useState('');
   const [quickRef, setQuickRef] = useState('');
   const [quickErr, setQuickErr] = useState('');
   const quickRefInput = useRef();
   const songSearchInput = useRef();
 
-  const [addModal, setAddModal] = useState(() => (id === 'countdown-default' ? 'countdown' : id === 'announce-default' ? 'announce' : null));
+  // Built-in Announcements Editor state
+  const [annEditId, setAnnEditId] = useState('');
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annFooter, setAnnFooter] = useState('Jesus the Living Bread Church');
+
+  const [addModal, setAddModal] = useState(() => (id === 'countdown-default' ? 'countdown' : null));
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [whisperText, setWhisperText] = useState('');
   const [sentWhisper, setSentWhisper] = useState('');
   const [memberWhisper, setMemberWhisper] = useState(null);
@@ -287,20 +509,16 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
   const autoLaunchedRef = useRef(false);
   const beforePptRef = useRef(null);
 
-  // Operator-only clock & timer ticks
-  useEffect(() => {
-    const t = setInterval(() => {
-      setWallNow(Date.now());
-      if (timerRunning) setTimerElapsed(e => e + 1);
-    }, 1000);
-    return () => clearInterval(t);
-  }, [timerRunning]);
-
-  // Load initial libraries, prefs & screen info
+  // Load initial libraries, prefs & screen info (event-driven status updates instead of aggressive background polling)
   useEffect(() => {
     let alive = true;
     let screenDet = null;
     const onScreenChange = () => getScreenInfo().then(inf => { if (alive) setScreenInfo(inf); });
+    const refreshStatus = () => {
+      if (!alive) return;
+      setProjOpen(isProjectorOpen());
+      setRelayStatus(getRelayStatus());
+    };
     listBibles().then(l => {
       if (!alive) return;
       setBibles(l);
@@ -313,6 +531,11 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       setRecentVerses(p.recentVerses);
       setPinnedVerses(p.pinnedVerses);
       setReadingQueue(p.readingQueue);
+      setShowOperatorClock(Boolean(p.showOperatorClock));
+      setWholeVerseSlides(p.wholeVerseSlides !== false);
+      setDefaultAnnounceFooter(p.defaultAnnounceFooter || 'Jesus the Living Bread Church');
+      setAnnFooter(p.defaultAnnounceFooter || 'Jesus the Living Bread Church');
+      setSavedAnnouncements(p.savedAnnouncements?.length ? p.savedAnnouncements : DEFAULT_ANNOUNCEMENTS);
       if (p.customBgDataUrl) setBgImage(p.customBgDataUrl);
       setPrefsLoaded(true);
     });
@@ -325,17 +548,34 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         screenDet.addEventListener('screenschange', onScreenChange);
       }
     });
-    const pt = setInterval(() => {
-      setProjOpen(isProjectorOpen());
-      setRelayStatus(getRelayStatus());
-    }, 1500);
+    const offHealth = subscribeCompanionHealth(refreshStatus);
+    if (getCompanionUrl() || isLocalHostOrigin()) {
+      probeCompanion(getCompanionUrl() || '').then(refreshStatus);
+    }
+    addEventListener('focus', refreshStatus);
+    addEventListener('online', refreshStatus);
+    addEventListener('offline', refreshStatus);
+    document.addEventListener('visibilitychange', refreshStatus);
     return () => {
       alive = false;
       offInstall();
-      clearInterval(pt);
+      offHealth();
+      removeEventListener('focus', refreshStatus);
+      removeEventListener('online', refreshStatus);
+      removeEventListener('offline', refreshStatus);
+      document.removeEventListener('visibilitychange', refreshStatus);
       screenDet?.removeEventListener('screenschange', onScreenChange);
     };
   }, []);
+
+  // Gentle check only while the projector popup is open so closing Screen 2 reflects in status pill
+  useEffect(() => {
+    if (!projOpen) return;
+    const t = setInterval(() => {
+      if (!document.hidden) setProjOpen(isProjectorOpen());
+    }, 6000);
+    return () => clearInterval(t);
+  }, [projOpen]);
 
   // Load saved Run-of-Show and merge newly added setlist songs
   useEffect(() => {
@@ -374,7 +614,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
     saveRunOfShow(id, { items: ros });
   }, [ros, rosLoaded, id]);
 
-  // Persist prefs (lastSetup + Bible pins/recent/queue)
+  // Persist prefs (lastSetup + settings + Bible pins/recent/queue + announcements)
   useEffect(() => {
     if (!prefsLoaded) return;
     const t = setTimeout(() => {
@@ -382,6 +622,10 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         recentVerses: recentVerses.slice(0, 12),
         pinnedVerses: pinnedVerses.slice(0, 24),
         readingQueue: readingQueue.slice(0, 30),
+        showOperatorClock,
+        wholeVerseSlides,
+        defaultAnnounceFooter,
+        savedAnnouncements: savedAnnouncements.slice(0, 30),
         lastSetup: {
           bg,
           obsMode,
@@ -392,7 +636,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       });
     }, 300);
     return () => clearTimeout(t);
-  }, [prefsLoaded, recentVerses, pinnedVerses, readingQueue, bg, obsMode, obsBg, sermon, ros]);
+  }, [prefsLoaded, recentVerses, pinnedVerses, readingQueue, showOperatorClock, wholeVerseSlides, defaultAnnounceFooter, savedAnnouncements, bg, obsMode, obsBg, sermon, ros]);
 
   // Persist local UI toggles
   useEffect(() => { localStorage.setItem('livingbread:booth:pvmode', previewMode ? '1' : '0'); }, [previewMode]);
@@ -419,6 +663,11 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
   // Load selected Bible chapters (primary + secondary)
   const activeBible = useMemo(() => bibles.find(b => b.id === bibleId) || bibles[0] || null, [bibles, bibleId]);
   const secondaryBible = useMemo(() => bibles.find(b => b.id === secondaryBibleId && b.id !== activeBible?.id) || null, [bibles, secondaryBibleId, activeBible?.id]);
+
+  // Auto-clear stale Bible import prompt error once a Bible is loaded
+  useEffect(() => {
+    if (activeBible && quickErr) setQuickErr('');
+  }, [activeBible?.id]);
 
   useEffect(() => {
     if (!activeBible?.id) { setChapterData(null); return; }
@@ -461,7 +710,10 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         : [{ kind: 'song', heading: activeItem.title, lines: [], secondary: [], part: 1, total: 1 }];
     }
     if (activeItem.kind === 'scripture') {
-      return activeItem.slides || buildDualScriptureSlides(activeItem.title, activeItem.verses || [], activeItem.secondaryVerses || [], activeItem.langMode || 'tl', 150);
+      if (activeItem.verses?.length) {
+        return buildDualScriptureSlides(activeItem.title, activeItem.verses, activeItem.secondaryVerses || [], activeItem.langMode || 'tl', 150, wholeVerseSlides);
+      }
+      return activeItem.slides || [];
     }
     if (activeItem.kind === 'pdf') {
       return (activeItem.pages || []).map((p, i) => ({
@@ -504,7 +756,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       }];
     }
     return [];
-  }, [activeItem, songData]);
+  }, [activeItem, songData, wholeVerseSlides]);
 
   useEffect(() => {
     if (activeSlides.length > 0 && slideIdx >= activeSlides.length) {
@@ -775,7 +1027,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
   // Keyboard shortcuts
   const keyRef = useRef();
   keyRef.current = e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || addModal || qrOpen) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || addModal || qrOpen || settingsOpen) return;
     if (e.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if (e.key === '/') { e.preventDefault(); quickRefInput.current?.focus(); return; }
     if (e.key === 's' || e.key === 'S') { e.preventDefault(); setLeftTab('songs'); setTimeout(() => songSearchInput.current?.focus(), 20); return; }
@@ -818,7 +1070,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
     }
     const range = vs.length === 1 ? `${vs[0].n}` : `${vs[0].n}–${vs[vs.length - 1].n}`;
     const refLabel = `${parsed.bookNameTl} ${parsed.chapter}:${range}`;
-    const slides = buildDualScriptureSlides(refLabel, vs, secVs, secVs.length ? bibleLang : 'tl', 150);
+    const slides = buildDualScriptureSlides(refLabel, vs, secVs, secVs.length ? bibleLang : 'tl', 150, wholeVerseSlides);
     const newItem = {
       id: 'scr-' + uid(),
       kind: 'scripture',
@@ -919,16 +1171,24 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       return;
     }
     setProjOpen(true);
-    toast(res.placedOnExternal ? 'Projector opened fullscreen on Display 2' : info.isExtended ? 'Projector opened — drag to Display 2 and press F11' : 'Single display detected — open on extended HDMI for dual-screen');
+    setTimeout(() => { try { window.focus(); } catch {} }, 350);
+    toast(res.placedOnExternal ? 'Projector opened on Display 2' : info.isExtended ? 'Projector opened — move to Display 2 if needed and press F11' : 'Single display detected — open on extended HDMI for dual-screen');
   };
 
   const obsUrl = `${location.origin}/obs/${id}?style=${obsMode}&bg=${obsBg}`;
-  const copyObsUrl = async () => {
+  const localOrigin = relayStatus === 'local' ? companionApiOrigin() : '';
+  const localObsUrl = localOrigin && localOrigin !== location.origin
+    ? `${localOrigin}/obs/${id}?style=${obsMode}&bg=${obsBg}`
+    : '';
+  const copyObsUrl = async (target = obsUrl, isLocalTarget = false) => {
+    const schemeHint = isLocalTarget || /^http:\/\/(localhost|127\.0\.0\.1)/i.test(target)
+      ? ' (use http:// in OBS)'
+      : ' (no login or server needed)';
     try {
-      await navigator.clipboard.writeText(obsUrl);
-      toast(`Copied OBS ${obsMode === 'full' ? 'Full' : 'Lower-Third'} (${obsBg}) URL`);
+      await navigator.clipboard.writeText(target);
+      toast(`Copied OBS ${obsMode === 'full' ? 'Full' : 'Lower-Third'} (${obsBg}) URL${schemeHint}`);
     } catch {
-      toast(obsUrl);
+      toast(target);
     }
   };
 
@@ -991,7 +1251,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
       verses: vs,
       secondaryVerses: secVs,
       langMode: secVs.length ? bibleLang : 'tl',
-      slides: buildDualScriptureSlides(label, vs, secVs, secVs.length ? bibleLang : 'tl', 150),
+      slides: buildDualScriptureSlides(label, vs, secVs, secVs.length ? bibleLang : 'tl', 150, wholeVerseSlides),
     };
     setRos(o => [...o, item]);
     pushRecentVerse(label);
@@ -1111,17 +1371,48 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
     else toast('Cleared stage whisper');
   };
 
-  const remoteUrl = `${location.origin}/remote/${id}?pin=${remotePin}`;
-  const targetSec = Math.max(60, timerTargetMin * 60);
-  const remainSec = targetSec - timerElapsed;
-  const timerTone = remainSec < 0 ? 'over' : remainSec <= 300 ? 'warn' : '';
   const allPinned = [...pinnedVerses, ...PINNED_VERSE_PRESETS.filter(p => !pinnedVerses.some(x => x.ref.toLowerCase() === p.ref.toLowerCase()))];
+
+  // Built-in Announcements Editor helpers
+  const loadAnnounceIntoEditor = item => {
+    setAnnEditId(item?.id || '');
+    setAnnTitle(item?.title || '');
+    setAnnBody(item?.body || '');
+    setAnnFooter(item?.footer ?? defaultAnnounceFooter);
+    setLeftTab('announce');
+  };
+
+  const upsertAnnounceCue = (goLiveNow = false) => {
+    const title = annTitle.trim() || 'Church Announcement';
+    const body = annBody.trim();
+    const footer = annFooter.trim();
+    if (annEditId && ros.some(r => r.id === annEditId)) {
+      setRos(cur => cur.map(r => (r.id === annEditId ? { ...r, title, body, footer } : r)));
+      selectItem(annEditId, goLiveNow);
+      toast(`Updated announcement: "${title}"`);
+    } else {
+      const nextItem = { id: 'ann-' + uid(), kind: 'announcement', phase: 'closing', title, body, footer };
+      setRos(cur => [...cur, nextItem]);
+      setAnnEditId(nextItem.id);
+      selectItem(nextItem.id, goLiveNow);
+      toast(previewMode && !goLiveNow ? `Staged announcement: "${title}"` : `Added announcement: "${title}"`);
+    }
+  };
+
+  const saveAnnouncePreset = () => {
+    const title = annTitle.trim() || 'Church Announcement';
+    const body = annBody.trim();
+    const footer = annFooter.trim() || defaultAnnounceFooter;
+    const nextPreset = { id: 'preset-' + uid(), title, body, footer };
+    setSavedAnnouncements(cur => [nextPreset, ...cur.filter(x => x.title.toLowerCase() !== title.toLowerCase())].slice(0, 30));
+    toast(`Saved preset: "${title}"`);
+  };
 
   if (set === undefined) return <div class="lbw-booth"><Loading /></div>;
 
   return (
     <div class="lbw-booth">
-      {/* Top Broadcast Bar + Operator-Only Service Clock & Health Pill */}
+      {/* Top Broadcast Bar + Optional Operator-Only Service Clock */}
       <header class="lbw-booth-top">
         <div class="lbw-bt-left">
           <button type="button" class="lbw-btn-ghost" onClick={() => go('/booth')}>
@@ -1131,38 +1422,29 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
           <b class="lbw-bt-title">{set?.title || 'Tech Booth'}</b>
         </div>
 
-        {/* Operator-Only Service Clock & Timer (never sent to /show or /obs) */}
-        <div class="lbw-op-clock" title="Operator-only clock & timer (hidden from Projector & OBS)">
-          <span class="lbw-op-wall">{formatClock(wallNow)}</span>
-          <span class={'lbw-op-timer ' + timerTone}>
-            {formatElapsed(timerElapsed)} / {timerTargetMin}m
-          </span>
-          <button type="button" class="lbw-mini-btn" onClick={() => setTimerRunning(r => !r)} aria-label={timerRunning ? 'Pause service timer' : 'Start service timer'}>
-            <Icon n={timerRunning ? 'pause' : 'play'} />
-          </button>
-          <button type="button" class="lbw-mini-btn" onClick={() => { setTimerRunning(false); setTimerElapsed(0); }} title="Reset timer">↺</button>
-          <input
-            type="number"
-            min="5"
-            max="300"
-            class="lbw-op-target"
-            value={timerTargetMin}
-            onInput={e => setTimerTargetMin(Math.max(5, Math.min(300, Number(e.target.value) || 90)))}
-            aria-label="Target service minutes"
-          />
-        </div>
+        {/* Optional Operator-Only Service Clock & Timer (off by default; unmounted when disabled) */}
+        {showOperatorClock && <OperatorClock targetMin={timerTargetMin} onTargetMin={setTimerTargetMin} />}
 
         <div class="lbw-bt-right">
           <button type="button" class="lbw-btn-ghost" onClick={() => setQrOpen(true)}>QR Remote</button>
-          <button type="button" class="lbw-btn-ghost" onClick={copyObsUrl}>OBS Link</button>
+          <button type="button" class="lbw-btn-ghost" onClick={() => copyObsUrl()} title={isLocalHostOrigin() ? 'Copies http://localhost:3000 OBS URL (use http://, not https://)' : 'Copies public https:// OBS Browser Source URL (no login or server needed)'}>OBS Link</button>
           {installReady && (
             <button type="button" class="lbw-btn-ghost" onClick={() => promptDesktopInstall()}>Install Booth</button>
           )}
+          <button type="button" class="lbw-btn-ghost" onClick={() => setSettingsOpen(true)} title="Tech Booth settings">
+            <Icon n="gear" /> <span>Settings</span>
+          </button>
           <button type="button" class="lbw-btn-primary" onClick={handleLaunchProjector}>
             <Icon n="tv" /> <span>{projOpen ? 'Focus Projector' : 'Launch Projector'}</span>
           </button>
         </div>
       </header>
+
+      {isLocal && (
+        <div class="lbw-local-banner" role="status">
+          <span><b>Local Relay Mode (no Firebase config):</b> Showing local sample data on this PC. For cloud songs, setlists &amp; direct OBS links, run Booth at <a href="https://lbw.tulpho.workers.dev/booth" rel="noreferrer">lbw.tulpho.workers.dev/booth</a>.</span>
+        </div>
+      )}
 
       {/* Offline Health Pill + Quick Service Macros */}
       <div class="lbw-subbar">
@@ -1224,6 +1506,21 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         </div>
       )}
 
+      {/* Prominent Incoming Stage Whisper Alert */}
+      {memberWhisper && (
+        <div class="lbw-incoming-whisper-banner" role="alert" aria-live="polite">
+          <div class="lbw-iw-body">
+            <span class="lbw-iw-kicker">WHISPER FROM {memberWhisper.from}</span>
+            <strong class="lbw-iw-text">{memberWhisper.text}</strong>
+          </div>
+          <div class="lbw-iw-acts">
+            <button type="button" class="lbw-btn-ghost" onClick={() => { pushStageWhisper('Got it ✓'); setMemberWhisper(null); }}>Got it ✓</button>
+            <button type="button" class="lbw-btn-ghost" onClick={() => { pushStageWhisper('Copy that ✓'); setMemberWhisper(null); }}>Copy that ✓</button>
+            <button type="button" class="lbw-btn-amber" onClick={() => setMemberWhisper(null)}>Dismiss ×</button>
+          </div>
+        </div>
+      )}
+
       {/* Quick-Type XML Bible Bar */}
       <form class="lbw-quickbar" onSubmit={submitQuickBible}>
         <label class="lbw-quick-input">
@@ -1255,7 +1552,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         {/* Left: Tabbed Run-of-Show & Instant Library */}
         <aside class="lbw-panel lbw-left-panel">
           <div class="lbw-left-tabs" role="tablist" aria-label="Booth Library">
-            {[['queue', 'Queue'], ['songs', 'Songs'], ['scripture', 'Bible'], ['pdf', 'PDF'], ['bg', 'BG']].map(([k, lbl]) => (
+            {[['queue', 'Queue'], ['songs', 'Songs'], ['scripture', 'Bible'], ['announce', 'Announce'], ['pdf', 'PDF'], ['bg', 'BG']].map(([k, lbl]) => (
               <button key={k} type="button" role="tab" aria-selected={leftTab === k ? 'true' : 'false'} class={leftTab === k ? 'on' : ''} onClick={() => setLeftTab(k)}>
                 {lbl}
               </button>
@@ -1269,13 +1566,13 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                   <h3>Cue Sheet</h3>
                   <div class="row tight">
                     <button type="button" class="lbw-mini-btn" title="Load Sunday Service Template" onClick={loadTemplate}>Template</button>
-                    <button type="button" class="lbw-mini-btn" title="Add announcement" onClick={() => setAddModal('announce')}>+Note</button>
+                    <button type="button" class="lbw-mini-btn" title="Create announcement slide" onClick={() => loadAnnounceIntoEditor(null)}>+Note</button>
                     <button type="button" class="lbw-mini-btn" title="Add countdown" onClick={() => setAddModal('countdown')}>+Timer</button>
                     <button type="button" class="lbw-mini-btn" title="Add PPT handoff" onClick={() => setAddModal('ppt')}>+PPT</button>
                   </div>
                 </div>
                 <ol class="lbw-ros-list">
-                  {ros.length === 0 && <li class="lbw-empty-line">No cues yet. Load Template or add from Songs, Bible, or PDF tabs.</li>}
+                  {ros.length === 0 && <li class="lbw-empty-line">No cues yet. Load Template or add from Songs, Bible, Announce, or PDF tabs.</li>}
                   {ros.map((item, idx) => (
                     <li
                       key={item.id}
@@ -1295,6 +1592,9 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                         </span>
                       </button>
                       <div class="lbw-ros-acts">
+                        {item.kind === 'announcement' && (
+                          <button type="button" aria-label="Edit announcement" title="Edit announcement" onClick={() => loadAnnounceIntoEditor(item)}>✎</button>
+                        )}
                         <button type="button" aria-label="Move up" disabled={idx === 0} onClick={() => moveRos(idx, -1)}>↑</button>
                         <button type="button" aria-label="Move down" disabled={idx === ros.length - 1} onClick={() => moveRos(idx, 1)}>↓</button>
                         <button type="button" aria-label="Remove" onClick={() => removeRos(item.id)}>×</button>
@@ -1328,18 +1628,18 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
             )}
 
             {leftTab === 'scripture' && (
-              <div class="lbw-tab-stack">
+              <div class="lbw-tab-stack lbw-bible-stack">
                 <div class="lbw-bible-bar">
                   <label class="lbw-upload-btn">
                     <input type="file" accept=".xml,text/xml,application/xml" hidden onChange={handleImportXml} />
-                    <span>{bibleBusy ? 'Importing…' : 'Import XML'}</span>
+                    <span>{bibleBusy ? 'Importing…' : '+ XML'}</span>
                   </label>
                   {bibles.length > 0 && (
                     <>
-                      <select class="lbw-input" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)} aria-label="Primary Bible">
+                      <select class="lbw-input grow" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)} aria-label="Primary Bible">
                         {bibles.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                       </select>
-                      <button type="button" class="lbw-btn-ghost danger" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed'); }}>×</button>
+                      <button type="button" class="lbw-btn-ghost danger" title="Remove selected XML Bible" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed'); }}>×</button>
                     </>
                   )}
                 </div>
@@ -1360,7 +1660,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
 
                 {bibleBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(bibleProg * 100)}%` }} /><span>{bibleBusy}</span></div>}
 
-                {/* Pinned Verses & Sunday Reading Queue */}
+                {/* Pinned Verses */}
                 <div class="lbw-bible-chips">
                   {allPinned.slice(0, 6).map(p => (
                     <button key={p.id} type="button" class="lbw-mini-btn" onClick={() => loadBibleRef(p.ref, false)} title={p.ref}>
@@ -1371,7 +1671,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
 
                 {readingQueue.length > 0 && (
                   <div class="lbw-pin-row">
-                    <small>Reading queue:</small>
+                    <small>Readings:</small>
                     {readingQueue.map((r, i) => (
                       <span key={`${r}-${i}`} class="lbw-mini-chip">
                         <button type="button" onClick={() => loadBibleRef(r, false)}>{r}</button>
@@ -1381,36 +1681,30 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                   </div>
                 )}
 
-                <form class="row tight" onSubmit={e => { e.preventDefault(); if (!readingInput.trim()) return; setReadingQueue(q => [...q, readingInput.trim()].slice(-30)); setReadingInput(''); }}>
-                  <input class="lbw-input" placeholder="Queue Sunday reading (e.g. Awit 23:1-6)" value={readingInput} onInput={e => setReadingInput(e.target.value)} />
+                <form class="lbw-bible-form-row" onSubmit={e => { e.preventDefault(); if (!readingInput.trim()) return; setReadingQueue(q => [...q, readingInput.trim()].slice(-30)); setReadingInput(''); }}>
+                  <input class="lbw-input grow" placeholder="Queue reading (e.g. Awit 23:1-6)" value={readingInput} onInput={e => setReadingInput(e.target.value)} />
                   <button type="submit" class="lbw-mini-btn">+Queue</button>
                 </form>
-
-                {recentVerses.length > 0 && (
-                  <div class="lbw-bible-chips">
-                    {recentVerses.slice(0, 5).map(r => (
-                      <button key={r} type="button" class="lbw-mini-btn" onClick={() => loadBibleRef(r, false)}>{r}</button>
-                    ))}
-                  </div>
-                )}
 
                 {!activeBible ? (
                   <p class="lbw-note">Import your Tagalog 2012 XML file (Magandang Balita Biblia) and optional English XML. Stored locally in IndexedDB for offline use.</p>
                 ) : (
                   <div class="lbw-bible-grid">
                     <div class="lbw-bible-pick">
-                      <select class="lbw-input" value={bookNum} onChange={e => { setBookNum(Number(e.target.value)); setChapNum(1); setVerseStart(1); setVerseEnd(1); }}>
+                      <select class="lbw-input lbw-bible-book" value={bookNum} onChange={e => { setBookNum(Number(e.target.value)); setChapNum(1); setVerseStart(1); setVerseEnd(1); }} aria-label="Bible book">
                         {(activeBible.books || []).map(b => <option key={b.number} value={b.number}>{b.name}{b.en && b.en !== b.name ? ` (${b.en})` : ''}</option>)}
                       </select>
-                      <select class="lbw-input narrow" value={chapNum} onChange={e => { setChapNum(Number(e.target.value)); setVerseStart(1); setVerseEnd(1); }}>
-                        {Array.from({ length: (activeBible.books || []).find(b => b.number === bookNum)?.chapters || 1 }, (_, i) => i + 1).map(c => <option key={c} value={c}>Ch.{c}</option>)}
-                      </select>
-                      <input class="lbw-input tiny" type="number" min="1" value={verseStart} onInput={e => setVerseStart(Math.max(1, Number(e.target.value) || 1))} aria-label="Start verse" />
-                      <span>–</span>
-                      <input class="lbw-input tiny" type="number" min="1" value={verseEnd} onInput={e => setVerseEnd(Math.max(1, Number(e.target.value) || 1))} aria-label="End verse" />
+                      <div class="lbw-bible-chrow">
+                        <select class="lbw-input narrow" value={chapNum} onChange={e => { setChapNum(Number(e.target.value)); setVerseStart(1); setVerseEnd(1); }} aria-label="Chapter">
+                          {Array.from({ length: (activeBible.books || []).find(b => b.number === bookNum)?.chapters || 1 }, (_, i) => i + 1).map(c => <option key={c} value={c}>Ch.{c}</option>)}
+                        </select>
+                        <input class="lbw-input tiny" type="number" min="1" value={verseStart} onInput={e => setVerseStart(Math.max(1, Number(e.target.value) || 1))} aria-label="Start verse" />
+                        <span>–</span>
+                        <input class="lbw-input tiny" type="number" min="1" value={verseEnd} onInput={e => setVerseEnd(Math.max(1, Number(e.target.value) || 1))} aria-label="End verse" />
+                      </div>
                     </div>
-                    <div class="row tight">
-                      <button type="button" class="lbw-btn-primary" style="flex:1" onClick={() => projectSelectedVerses(false)}>{previewMode ? 'Stage' : 'Show Live'}</button>
+                    <div class="lbw-bible-acts">
+                      <button type="button" class="lbw-btn-primary grow" onClick={() => projectSelectedVerses(false)}>{previewMode ? 'Stage Verse' : 'Show Live'}</button>
                       <button type="button" class="lbw-btn-ghost" onClick={() => projectSelectedVerses(true)}>Queue</button>
                       <button type="button" class="lbw-mini-btn" title="Pin selected verse" onClick={() => {
                         const bk = (activeBible.books || []).find(b => b.number === bookNum)?.name || `Book ${bookNum}`;
@@ -1419,8 +1713,8 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                       }}>★</button>
                     </div>
 
-                    <form class="row tight" onSubmit={async e => { e.preventDefault(); const hits = await searchBibleVerses(activeBible, bibleSearchQ); setBibleHits(hits); }}>
-                      <input class="lbw-input" type="search" placeholder="Search keyword (e.g. pag-ibig)…" value={bibleSearchQ} onInput={e => { setBibleSearchQ(e.target.value); if (!e.target.value) setBibleHits([]); }} />
+                    <form class="lbw-bible-form-row" onSubmit={async e => { e.preventDefault(); const hits = await searchBibleVerses(activeBible, bibleSearchQ); setBibleHits(hits); }}>
+                      <input class="lbw-input grow" type="search" placeholder="Search keyword (e.g. pag-ibig)…" value={bibleSearchQ} onInput={e => { setBibleSearchQ(e.target.value); if (!e.target.value) setBibleHits([]); }} />
                       <button type="submit" class="lbw-btn-ghost">Find</button>
                     </form>
 
@@ -1456,6 +1750,50 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {leftTab === 'announce' && (
+              <div class="lbw-tab-stack lbw-announce-editor">
+                <div class="lbw-panel-head">
+                  <h3>{annEditId ? 'Edit Announcement' : 'New Announcement'}</h3>
+                  <button type="button" class="lbw-mini-btn" onClick={() => { setAnnEditId(''); setAnnTitle(''); setAnnBody(''); setAnnFooter(defaultAnnounceFooter); }}>New Blank</button>
+                </div>
+                <input class="lbw-input" placeholder="Slide Title (e.g. Midweek Prayer)" value={annTitle} onInput={e => setAnnTitle(e.target.value)} />
+                <textarea class="lbw-textarea" rows="4" placeholder="Announcement lines (one per line)…" value={annBody} onInput={e => setAnnBody(e.target.value)} />
+                <input class="lbw-input" placeholder="Footer (e.g. Jesus the Living Bread Church)" value={annFooter} onInput={e => setAnnFooter(e.target.value)} />
+                <div class="lbw-announce-btns">
+                  <button type="button" class="lbw-btn-primary grow" onClick={() => upsertAnnounceCue(false)}>
+                    {annEditId ? 'Update Slide' : (previewMode ? 'Stage in Cue Sheet' : 'Add & Go Live')}
+                  </button>
+                  <button type="button" class="lbw-btn-ghost" onClick={saveAnnouncePreset}>Save Preset</button>
+                </div>
+                <div class="lbw-panel-head">
+                  <h3>Saved Presets</h3>
+                  <small class="quiet">{savedAnnouncements.length}</small>
+                </div>
+                <div class="lbw-chip-list">
+                  {savedAnnouncements.map(pr => (
+                    <div key={pr.id} class="lbw-song-chip row">
+                      <button type="button" class="plain" onClick={() => {
+                        setAnnEditId('');
+                        setAnnTitle(pr.title || '');
+                        setAnnBody(pr.body || '');
+                        setAnnFooter(pr.footer || defaultAnnounceFooter);
+                      }}>
+                        <b>{pr.title}</b>
+                        <span>{String(pr.body || '').replace(/\n+/g, ' · ') || pr.footer}</span>
+                      </button>
+                      <button type="button" class="lbw-mini-btn" onClick={() => {
+                        const item = { id: 'ann-' + uid(), kind: 'announcement', phase: 'closing', title: pr.title, body: pr.body, footer: pr.footer || defaultAnnounceFooter };
+                        setRos(o => [...o, item]);
+                        selectItem(item.id);
+                        toast(`Queued: ${pr.title}`);
+                      }}>+Cue</button>
+                      <button type="button" class="lbw-mini-x" aria-label="Delete preset" onClick={() => setSavedAnnouncements(cur => cur.filter(x => x.id !== pr.id))}>×</button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1585,7 +1923,7 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                   class={'lbw-slide-card' + (i === safeSlideIdx ? ' active' : '')}
                   onClick={() => { setPptHandoffActive(false); setMode('normal'); setSlideIdx(i); }}
                 >
-                  <small>{s.secName || s.heading || `Slide ${i + 1}`}{s.total > 1 ? ` · ${i + 1}/${s.total}` : ''}</small>
+                  <small>{s.secName || s.heading || `Slide ${i + 1}`}{s.kind !== 'scripture' && s.total > 1 ? ` · ${i + 1}/${s.total}` : ''}</small>
                   <p>{(s.lines || []).join('\n') || (s.kind === 'countdown' ? 'Countdown timer' : s.kind === 'ppt_handoff' ? 'Switch to PowerPoint / Canva' : s.heading)}</p>
                 </button>
               ))}
@@ -1636,7 +1974,10 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
                 <button type="button" class={obsBg === 'green' ? 'on' : ''} onClick={() => setObsBg('green')}>Chroma</button>
               </div>
             </div>
-            <button type="button" class="lbw-mini-btn" onClick={copyObsUrl}><Icon n="copy" /> Copy OBS URL ({obsBg})</button>
+            <button type="button" class="lbw-mini-btn" onClick={() => copyObsUrl()} title={isLocalHostOrigin() ? 'Use http:// (not https://) for localhost OBS Browser Source' : 'Works directly in OBS Studio with zero login or local server'}><Icon n="copy" /> Copy OBS URL ({obsBg})</button>
+            {localObsUrl && (
+              <button type="button" class="lbw-mini-btn" onClick={() => copyObsUrl(localObsUrl, true)} title="Optional local SSE relay URL (use http://localhost:3000 in OBS)"><Icon n="copy" /> Copy Local Relay URL</button>
+            )}
           </div>
 
           <div class="lbw-ctrl-group lbw-whisper-box">
@@ -1695,15 +2036,36 @@ function BoothConsole({ id, set, allSongs, cloudLive }) {
         </Modal>
       )}
 
-      {addModal && <AddRosModal kind={addModal} onClose={() => setAddModal(null)} onAdd={item => { setRos(o => [...o, item]); selectItem(item.id); setAddModal(null); }} />}
+      {addModal && <AddRosModal kind={addModal} defaultFooter={defaultAnnounceFooter} onClose={() => setAddModal(null)} onAdd={item => { setRos(o => [...o, item]); selectItem(item.id); setAddModal(null); }} />}
+      {settingsOpen && (
+        <BoothSettingsModal
+          onClose={() => setSettingsOpen(false)}
+          showOperatorClock={showOperatorClock}
+          onShowOperatorClock={setShowOperatorClock}
+          wholeVerseSlides={wholeVerseSlides}
+          onWholeVerseSlides={setWholeVerseSlides}
+          defaultAnnounceFooter={defaultAnnounceFooter}
+          onDefaultAnnounceFooter={setDefaultAnnounceFooter}
+          autoLaunch={autoLaunch}
+          onAutoLaunch={setAutoLaunch}
+          previewMode={previewMode}
+          onPreviewMode={setPreviewMode}
+          linesPerSlide={linesPerSlide}
+          onLinesPerSlide={v => { setLinesPerSlide(v); setSlideIdx(0); }}
+          obsMode={obsMode}
+          onObsMode={setObsMode}
+          obsBg={obsBg}
+          onObsBg={setObsBg}
+        />
+      )}
     </div>
   );
 }
 
-function AddRosModal({ kind, onClose, onAdd }) {
+function AddRosModal({ kind, defaultFooter = 'Jesus the Living Bread Church', onClose, onAdd }) {
   const [title, setTitle] = useState(kind === 'countdown' ? 'Worship starts in' : kind === 'ppt' ? 'Sermon PowerPoint / Canva' : 'Church Announcements');
   const [body, setBody] = useState('');
-  const [footer, setFooter] = useState('Jesus the Living Bread Church');
+  const [footer, setFooter] = useState(defaultFooter);
   const [mins, setMins] = useState(5);
 
   const submit = e => {

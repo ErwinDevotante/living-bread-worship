@@ -143,7 +143,7 @@ function Wave({ track, onSeek }) {
 }
 
 /* ---------- the song view, used by song pages and setlists ---------- */
-export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSplit, onKey, live, title, sub, back, menu = [], action, note, next, medley, origKey }) {
+export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSplit, onKey, onEdit, live, title, sub, back, menu = [], action, note, next, medley, origKey }) {
   const p = prefs.use();
   useTick(engine, ['state', 'load']);
   // One service can play the parts in its own order. The recording is matched to that order.
@@ -158,7 +158,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const canControlAudio = isLeaderOrAdmin(appRole);
   const ready = !!track?.stems && Object.keys(track.stems).length > 0;
   const [mode, setMode] = useState(ready ? 'track' : song.youtube ? 'video' : 'scroll');
-  const [tab, setTab] = useState(() => (canControlAudio ? 'mixer' : 'lyrics')), [sheet, setSheet] = useState(false), [open, setOpen] = useState(null); // open: 'view', 'timing', or 'whisper'
+  const [tab, setTab] = useState(() => (canControlAudio ? 'mixer' : 'lyrics')), [trackLyricsOnly, setTrackLyricsOnly] = useState(false), tabPicked = useRef(false), [sheet, setSheet] = useState(false), [open, setOpen] = useState(null); // open: 'view', 'timing', or 'whisper'
   const [loading, setLoading] = useState(null), [section, setSection] = useState(0), [line, setLine] = useState(null), [chord, setChord] = useState(null), [sounding, setSounding] = useState(null);
   const [scrolling, setScrolling] = useState(false), [speed, setSpeed] = useState(1), [looping, setLooping] = useState(false), [climb, setClimb] = useState(false), [clicking, setClicking] = useState(click.on), [counting, setCounting] = useState(false);
   const [hearing, setHearing] = useState(null), [rate, setRate] = useState(1), [tuning, setTuning] = useState(0);
@@ -168,6 +168,10 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const applyStagePreset = preset => {
     const patch = preset === 'singer' ? { notation: 'hidden', instrument: 'vocals' } : preset === 'numbers' ? { notation: 'numbers', instrument: 'all' } : { notation: 'letters', instrument: 'all' };
     setPref(patch);
+    if (preset !== 'singer') {
+      setTrackLyricsOnly(false);
+      if (tab === 'lyrics' && canControlAudio) setTab('mixer');
+    }
     try { localStorage.setItem(viewKey, preset); } catch {}
   };
   useEffect(() => {
@@ -191,7 +195,10 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const cues = track?.cues || [], playing = mode === 'track' ? loaded && engine.playing : scrolling;
 
   useEffect(() => { setKey(baseKey); setCapo(+song.capo || 0); }, [song.id, baseKey, song.capo]);
-  useEffect(() => { if (!canControlAudio && tab === 'mixer') setTab('lyrics'); }, [canControlAudio, tab]);
+  useEffect(() => {
+    if (!canControlAudio && tab === 'mixer') setTab('lyrics');
+    else if (canControlAudio && !tabPicked.current && tab === 'lyrics') setTab('mixer');
+  }, [canControlAudio, tab]);
   useEffect(() => { setSection(0); setLine(null); setLooping(false); setScrolling(false); return () => { engine.unload(); click.stop(); clearTimeout(starting.current); starting.current = null; strumming.current?.stop(); ear.current?.abort(); }; }, [song.id, track?.id]);
   useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, style: p.clickStyle || 'sine', nudgeMs: p.clickNudgeMs || 0, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; }, [mode, bpm, speed, beats, p.clickVolume, p.clickStyle, p.clickNudgeMs, p.split, open, track?.offset, track?.beats, track?.one]);
   useEffect(() => { const f = () => setClicking(click.on); click.listeners.add(f); return () => click.listeners.delete(f); }, []);
@@ -446,9 +453,9 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
     <div class="row knobs"><div class="step"><span>Speed</span><div><button aria-label="Slower" onClick={() => setRate(r => Math.max(0.5, +(r - 0.05).toFixed(2)))}>-</button><button class="val" aria-label="Back to full speed" onClick={() => setRate(1)}>{Math.round(rate * 100)}%</button><button aria-label="Faster" onClick={() => setRate(r => Math.min(1.5, +(r + 0.05).toFixed(2)))}>+</button></div></div>
       <div class="step"><span>Pitch</span><div><button aria-label="Lower pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, -1)) : setTuning(t => Math.max(-12, t - 1)))}>-</button><output>{semis > 0 ? '+' + semis : semis}</output><button aria-label="Raise pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, 1)) : setTuning(t => Math.min(12, t + 1)))}>+</button></div></div>
       <label class="check"><input type="checkbox" checked={p.linkKey} onChange={e => { setTuning(semis); setPref({ linkKey: e.target.checked }); }} />Match the song's key</label>{p.showPractice && loaded && <button aria-pressed={climb} onClick={toggleClimb}><Icon n="bolt" />{climb ? 'Getting faster each time' : 'Build up speed'}</button>}</div>
-    <Tabs label="Track player" value={tab} onChange={setTab} items={[['mixer', 'Mixer', !canControlAudio], ['lyrics', 'Lyrics'], ['camera', 'Camera']]} />
+    <Tabs label="Track player" value={tab} onChange={v => { tabPicked.current = true; setTab(v); setTrackLyricsOnly(v === 'lyrics'); }} items={[['mixer', 'Mixer', !canControlAudio], ['lyrics', 'Lyrics'], ['camera', 'Camera']]} />
     {canControlAudio && tab === 'mixer' && (loaded ? <Mixer trackId={track.id} clicking={clicking} onClick={toggleClick} /> : <button onClick={attempt(load)} disabled={loading != null}>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : 'Open the mixer'}</button>)}
-    {tab === 'lyrics' && <><p>Chords are hidden, so singers see only the words.</p><label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label></>}
+    {tab === 'lyrics' && <><p>{trackLyricsOnly ? 'Chords are hidden, so singers see only the words.' : 'Lyrics follow the recording when timed.'}</p><label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label></>}
     {tab === 'camera' && <Camera title={song.title} beforeStart={load} start={() => { engine.seek(0); engine.play(); }} stop={() => engine.pause()} />}
     {canEdit && <div class="row"><button disabled={loading != null || !onTrack} onClick={attempt(async () => { if (await load()) { engine.pause(); setSheet(false); setOpen('timing'); } })}><Icon n="clock" />Timing</button>{onSplit && <button onClick={onSplit}>Replace track</button>}</div>}</>;
   const seek = t => { touched.current = 0; engine.seek(t); }, restart = () => { engine.seek(0); setSection(0); if (!sheet) scrollTo(0, 0); };
@@ -504,14 +511,25 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
     </>}{padRow}</>;
   return <article class="song">
-    {whisper && <div class="stage-whisper" role="status" aria-live="polite"><span><b>{whisper.from}:</b> {whisper.text}</span><div class="row tight">{setId && <button type="button" class="plain" onClick={() => setOpen('whisper')}>Reply booth</button>}<button type="button" class="plain" aria-label="Dismiss whisper" onClick={() => setWhisper(null)}>Dismiss ×</button></div></div>}
+    {whisper && (
+      <div class="stage-whisper" role="status" aria-live="polite">
+        <div class="stage-whisper-msg">
+          <small class="stage-whisper-kicker">TECH BOOTH WHISPER</small>
+          <p><b>{whisper.from}:</b> {whisper.text}</p>
+        </div>
+        <div class="stage-whisper-acts">
+          {setId && <button type="button" class="plain" onClick={() => setOpen('whisper')}>Reply booth</button>}
+          <button type="button" class="plain" aria-label="Dismiss whisper" onClick={() => setWhisper(null)}>Dismiss ×</button>
+        </div>
+      </div>
+    )}
     {stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
       <button class="songhead-sec" aria-pressed={showCues} onClick={() => setPref({ showTeamCues: !showCues })} title="Show or hide team & stage cues"><Icon n="note" />Cues</button>
       {setId && <button class="songhead-sec" onClick={() => setOpen('whisper')} title="Send a silent note to Tech Booth"><Icon n="tv" />Booth</button>}
       <button class="songhead-sec" aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button>
-      <button class="songhead-sec" onClick={() => setOpen('view')}><Icon n="view" />Display</button>{action}
+      <button class="songhead-sec" onClick={() => setOpen('view')}><Icon n="view" />Display</button>{onEdit && <button type="button" class="songhead-sec" onClick={onEdit} title="Edit words and chords"><Icon n="edit" />Edit</button>}{action}
       <Menu items={[...menu, ['note', showCues ? 'Hide cues' : 'Show cues', () => setPref({ showTeamCues: !showCues })], setId && ['tv', 'Whisper to Booth', () => setOpen('whisper')], [touchLock ? 'unlock' : 'lock', touchLock ? 'Unlock screen' : 'Lock screen', () => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }], ['view', 'Display settings', () => setOpen('view')], ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]].filter(Boolean)} /></header>
     <div class={'score' + (touchLock ? ' touch-locked' : '')} ref={score}>
       <div class="stage-meta-strip noprint">
@@ -542,7 +560,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       {(note || capo > 0) && <p class="cue">{capo > 0 && <><b>Capo {capo}</b> Chords are shown as you play them. </>}{note && <><b>Note</b> {note}</>}</p>}
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}
       {chart.sections.length
-        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} collapseRepeats={!!p.collapseRepeats} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
+        ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} collapseRepeats={!!p.collapseRepeats} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && trackLyricsOnly && ready)} />
         : <div class="empty"><h2>No chords or words yet</h2><p>{canEdit ? 'Paste a chart or import a PDF.' : 'Only owners, Leaders, and Super Admins can edit this song.'}</p>{canEdit && edit && <button class="main" onClick={edit[2]}>Add chords</button>}</div>}
       {medley && next && (
         <div class="medley-strip noprint">
@@ -577,9 +595,9 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       {tip && tip.saves > 0.8 && tip.capo !== capo && <div class="hint row spread"><span>Capo {tip.capo} is easier on guitar: {tip.shapes.slice(0, 5).join(', ')}.</span><button onClick={() => setCapo(tip.capo)}>Use capo {tip.capo}</button></div>}
       <footer><button type="button" onClick={() => { setOpen(null); panel.set('settings'); }}>All display settings</button><button class="main" onClick={() => setOpen(null)}>Done</button></footer></Modal>}
     {open === 'whisper' && setId && <Modal title="Whisper to Tech Booth" onClose={() => setOpen(null)}>
-      <p class="quiet">Appears only on the Tech Booth operator screen — never on the Projector or OBS stream.</p>
-      <div class="chips" style="margin:8px 0 12px">{STAGE_WHISPER_PRESETS.map(txt => <button key={txt} type="button" onClick={() => sendToBooth(txt)}>{txt}</button>)}</div>
-      <form class="row" onSubmit={e => { e.preventDefault(); sendToBooth(whisperText); }}>
+      <p class="quiet">Appears prominently only on the Tech Booth operator screen — never on the Projector or OBS stream.</p>
+      <div class="chips whisper-modal-chips">{STAGE_WHISPER_PRESETS.map(txt => <button key={txt} type="button" onClick={() => sendToBooth(txt)}>{txt}</button>)}</div>
+      <form class="row whisper-modal-form" onSubmit={e => { e.preventDefault(); sendToBooth(whisperText); }}>
         <input class="grow" autoFocus value={whisperText} onInput={e => setWhisperText(e.target.value)} placeholder="Type a silent note to Tech Booth…" />
         <button class="main" disabled={!whisperText.trim()}>Send</button>
       </form>

@@ -475,14 +475,18 @@ h1{font-size:24px}h2{font-size:17px}h3{font-size:15px}
 @media(hover:hover){.compose-tool:hover{background:var(--hover)!important}}
 
 /* ---------- Silent Booth-to-Stage Whisper Banner (stage members only) ---------- */
-.stage-whisper{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--butter);color:var(--on-butter);border:1.5px solid color-mix(in srgb,var(--on-butter) 22%,transparent);font-size:.95rem;font-weight:600;box-shadow:var(--shade)}
-.stage-whisper b{font-weight:800;margin-right:4px}
-.stage-whisper button{color:var(--on-butter)!important;background:color-mix(in srgb,var(--panel) 55%,transparent);font-weight:700;min-height:30px;padding:2px 9px;border-radius:8px;white-space:nowrap}
+.stage-whisper{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:0 0 14px;padding:14px 16px;border-radius:16px;background:var(--butter);color:var(--on-butter);border:2px solid color-mix(in srgb,var(--on-butter) 30%,transparent);box-shadow:var(--shade)}
+.stage-whisper-msg{display:grid;gap:3px;min-width:0;flex:1 1 220px}
+.stage-whisper-kicker{font-size:.72rem;font-weight:850;letter-spacing:.08em;text-transform:uppercase;opacity:.8}
+.stage-whisper-msg p{margin:0;font-size:1.12rem;line-height:1.3;font-weight:750;overflow-wrap:anywhere}
+.stage-whisper-msg b{font-weight:900;margin-right:5px}
+.stage-whisper-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.stage-whisper button{color:var(--on-butter)!important;background:color-mix(in srgb,var(--panel) 72%,transparent);border:1.5px solid color-mix(in srgb,var(--on-butter) 22%,transparent);font-weight:800;font-size:.92rem;min-height:42px;padding:6px 14px;border-radius:11px;white-space:nowrap}
 
 /* ---------- Chrome-Free Body States (Church Theme Synchronized) ---------- */
 body.booth-mode,body.remote-mode{margin:0;background:var(--ground);color:var(--ink)}
 body.showing{margin:0;background:#000;overflow:hidden}
-html.obs-transparent,body.obs-transparent,body.obs-mode{margin:0;background:transparent!important;background-color:transparent!important;overflow:hidden}
+html.obs-transparent,body.obs-transparent,body.obs-mode{margin:0;background:rgba(0,0,0,0)!important;background-color:rgba(0,0,0,0)!important;overflow:hidden}
 
 /* ---------- Shared 16:9 SlideCanvas (Dynamic Auto-Fit Typography) ---------- */
 @keyframes lbwMotionDrift{0%{background-position:0% 50%;transform:scale(1)}50%{background-position:100% 50%;transform:scale(1.035)}100%{background-position:0% 50%;transform:scale(1)}}
@@ -508,7 +512,8 @@ html.obs-transparent,body.obs-transparent,body.obs-mode{margin:0;background:tran
 .lbw-slide-text h1{margin:0;max-width:none;font-size:1.35em;font-weight:800;line-height:1.1;text-wrap:balance}
 .lbw-slide-text h2{margin:0;max-width:none;font-size:0.95em;font-weight:800;color:#fde68a;line-height:1.15;text-wrap:balance}
 .lbw-slide-text p{margin:0;max-width:none;font-size:1em;font-weight:750;line-height:1.22;text-wrap:balance}
-.lbw-slide-text.is-scripture p{font-size:0.92em;line-height:1.25}
+.lbw-slide-text.is-scripture{max-width:96%}
+.lbw-slide-text.is-scripture p{font-size:0.92em;line-height:1.25;overflow-wrap:anywhere;text-wrap:pretty}
 .lbw-slide-text.is-announce p{font-size:0.86em;font-weight:650}
 .lbw-line-pair{display:grid;gap:0.08em}
 .lbw-slide-text .lbw-bilingual{font-size:0.62em;font-weight:500;color:#e2e8f0;font-style:italic;opacity:.92}
@@ -564,6 +569,8 @@ html.obs-transparent,body.obs-transparent,body.obs-mode{margin:0;background:tran
 .lbw-btn-toggle.on{background:var(--butter);border-color:var(--butter);color:var(--on-butter)}
 
 .lbw-stage-hint{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 14px;background:var(--butter);border-bottom:1.5px solid var(--line);color:var(--on-butter);font-size:.82rem;flex-wrap:wrap;flex:none}
+.lbw-local-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:color-mix(in srgb,var(--butter) 35%,var(--panel));border-bottom:1.5px solid var(--line);color:var(--ink);font-size:.8rem;line-height:1.35;flex-wrap:wrap;flex:none}
+.lbw-local-banner a{color:var(--link);font-weight:700;text-decoration:underline}
 .lbw-quickbar{display:flex;align-items:center;gap:8px;padding:6px 14px;background:var(--panel);border-bottom:1.5px solid var(--line);flex-wrap:wrap;flex:none}
 .lbw-quick-input{flex:1;min-width:220px;display:flex;align-items:center;gap:8px;padding:0 10px;height:34px;border-radius:9px;border:1.5px solid var(--line);background:var(--ground);color:var(--soft)}
 .lbw-quick-input input{flex:1;min-width:0;min-height:0!important;padding:0!important;border:0!important;background:transparent!important;color:var(--ink);font:inherit;outline:none}
@@ -584,8 +591,8 @@ html.obs-transparent,body.obs-transparent,body.obs-mode{margin:0;background:tran
 .lbw-mini-btn:hover{background:var(--hover)!important}
 
 /* Left Panel Tabs & Scrollable Library */
-.lbw-left-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:3px;border-radius:10px;background:var(--hover);flex:none}
-.lbw-left-tabs button{min-height:30px;padding:2px 4px;border-radius:8px;background:transparent;color:var(--soft);font-size:.74rem;font-weight:750}
+.lbw-left-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:3px;border-radius:10px;background:var(--hover);flex:none}
+.lbw-left-tabs button{min-height:30px;padding:2px;border-radius:8px;background:transparent;color:var(--soft);font-size:.7rem;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lbw-left-tabs button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px #17323f22}
 .lbw-left-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}
 .lbw-tab-stack{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}
@@ -984,4 +991,77 @@ html.obs-green,body.obs-green{margin:0;background:#00b140!important;background-c
   .msgs{height:max(240px,calc(100dvh - 380px))!important;padding:10px!important}
   .msg{max-width:86%!important;font-size:13px}
 }
+
+/* ---------- Eco Minimal Resource Mode (Default On) ---------- */
+[data-eco="1"]{--shade:none}
+[data-eco="1"] .service .hymnboard a,[data-eco="1"] .lbw-proj-exit,[data-eco="1"] *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+[data-eco="1"] .sky .glow1,[data-eco="1"] .sky .clouds,[data-eco="1"] .sky .star,[data-eco="1"] .glow,[data-eco="1"] .lbw-canvas.is-motion{animation:none!important}
+[data-eco="1"] .lbw-booth *,[data-eco="1"] .lbw-booth-home *{animation:none!important;transition:none!important;box-shadow:none!important}
+[data-eco="1"] dialog{box-shadow:0 12px 32px rgba(0,0,0,.38)}
+
+/* ---------- JLBC Tech Booth Hero Banner & Sanctuary Home ---------- */
+.lbw-booth-hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;padding:24px 26px;border-radius:24px;background:linear-gradient(135deg,color-mix(in srgb,var(--main) 14%,var(--hero)),var(--panel));border:1.5px solid var(--line);box-shadow:var(--shade);overflow:hidden}
+.lbw-hero-brand{display:flex;align-items:flex-start;gap:18px;min-width:0}
+.lbw-hero-crest{width:70px;height:70px;border-radius:18px;object-fit:contain;flex:none;background:#14384c;padding:4px;border:2px solid color-mix(in srgb,var(--butter) 65%,var(--line))}
+.lbw-hero-copy{display:grid;gap:8px;min-width:0}
+.lbw-hero-kicker{font-family:var(--head);font-size:11.5px;font-weight:850;letter-spacing:.12em;color:var(--chord);text-transform:uppercase}
+.lbw-hero-copy h1{margin:0;font-size:clamp(24px,3.6vw,34px);line-height:1.1}
+.lbw-hero-copy p{margin:0;color:var(--soft);max-width:56ch;font-size:14.5px;line-height:1.45}
+.lbw-hero-sched{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12.5px;font-weight:700;color:var(--ink)}
+.lbw-hero-sched span{display:inline-flex;align-items:center;padding:3px 10px;border-radius:9px;background:var(--ground);border:1px solid var(--line)}
+.lbw-hero-art{width:110px;display:grid;place-items:center;opacity:.92}
+.lbw-hero-art .slats{width:100%;height:auto;max-height:142px}
+.lbw-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.lbw-card-head h3{margin:0}
+.lbw-card-count{display:inline-grid;place-items:center;min-width:28px;height:24px;padding:0 8px;border-radius:8px;background:var(--butter);color:var(--on-butter);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+
+/* ---------- Booth Enlarged Incoming Whisper Banner & Phone Modal ---------- */
+.lbw-incoming-whisper-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 16px;background:var(--butter);color:var(--on-butter);border-bottom:2px solid color-mix(in srgb,var(--on-butter) 30%,transparent);flex-wrap:wrap;flex:none}
+.lbw-iw-body{display:grid;gap:2px;min-width:0;flex:1 1 240px}
+.lbw-iw-kicker{font-size:.72rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase;opacity:.82}
+.lbw-iw-text{font-size:1.1rem;line-height:1.25;font-weight:850;overflow-wrap:anywhere}
+.lbw-iw-acts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.lbw-iw-acts button{min-height:36px!important;font-weight:800!important}
+.whisper-modal-chips{margin:10px 0 14px;gap:8px}
+.whisper-modal-chips button{min-height:42px;padding:6px 14px;font-size:.95rem;font-weight:700}
+.whisper-modal-form{gap:8px}
+.whisper-modal-form input{min-height:44px;font-size:1rem}
+.whisper-modal-form button{min-height:44px;padding-inline:18px;font-size:.95rem}
+
+/* ---------- Booth Bible Tab Wrapping & Announcements Editor ---------- */
+.lbw-bible-stack{gap:7px}
+.lbw-bible-bar{flex-wrap:nowrap}
+.lbw-bible-bar .grow{flex:1;min-width:0}
+.lbw-bible-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.lbw-bible-chips button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lbw-bible-form-row{display:flex;align-items:center;gap:5px;flex:none}
+.lbw-bible-form-row .grow{flex:1;min-width:0}
+.lbw-bible-pick{flex-direction:column;align-items:stretch;gap:5px}
+.lbw-bible-book{width:100%}
+.lbw-bible-chrow{display:flex;align-items:center;gap:5px;width:100%}
+.lbw-bible-chrow select{flex:1;min-width:0}
+.lbw-bible-chrow input{width:56px;flex:none;text-align:center}
+.lbw-bible-acts{display:flex;align-items:center;gap:5px;flex:none}
+.lbw-bible-acts .grow{flex:1}
+.lbw-verse-scroll{min-height:170px}
+
+.lbw-announce-editor{gap:7px;overflow-y:auto}
+.lbw-textarea{width:100%;min-height:84px;padding:7px 9px;border-radius:9px;border:1.5px solid var(--line);background:var(--ground);color:var(--ink);font:inherit;font-size:.8rem;line-height:1.35;resize:vertical}
+.lbw-announce-btns{display:flex;align-items:center;gap:6px;flex:none}
+.lbw-announce-btns .grow{flex:1}
+
+/* ---------- Screen 2 Fullscreen Tap Hint & Setlist Edit Button ---------- */
+.lbw-proj-fs-hint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:20;padding:8px 16px;border-radius:10px;background:rgba(15,23,42,.82);color:#fde68a;border:1px solid rgba(255,229,154,.35);font-size:.86rem;font-weight:750;pointer-events:none}
+.setlist-edit-btn{width:34px;height:34px;min-height:34px!important;padding:0!important;border-radius:10px;background:var(--hover);color:var(--ink);flex:none}
+.setlist-edit-btn:hover{background:var(--butter);color:var(--on-butter)}
+
+@media(max-width:760px){
+  .lbw-booth-hero{grid-template-columns:1fr;padding:18px 16px}
+  .lbw-hero-brand{flex-direction:column;gap:12px}
+  .lbw-hero-art{display:none}
+  .stage-whisper-msg p{font-size:1.18rem}
+  .stage-whisper-acts{width:100%}
+  .stage-whisper-acts button{flex:1}
+}
+
 

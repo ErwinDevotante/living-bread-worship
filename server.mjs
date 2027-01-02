@@ -384,6 +384,7 @@ async function handleYouTubeAudio(req, res, url, pathname) {
       hasFfmpeg: Boolean(FFMPEG_BIN),
       hasYtDlp: Boolean(YTDLP_BIN),
       proxyConfigured: Boolean(env.YT_AUDIO_PROXY),
+      localRelayOnly: !env.FIREBASE_CONFIG,
       format: 'm4a',
       bitrate: '128k',
       mime: 'audio/mp4',
@@ -466,7 +467,18 @@ async function handleYouTubeAudio(req, res, url, pathname) {
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   const host = req.headers.host || '';
-  if (origin) {
+  const rawUrlPath = (req.url || '/').split('?')[0];
+  const isRelayOrStatus = rawUrlPath.startsWith('/api/booth-') || rawUrlPath === '/api/yt-status';
+  if (isRelayOrStatus) {
+    // Local Church Companion relay & status endpoint must be reachable from https://lbw.tulpho.workers.dev/ and OBS CEF.
+    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    if (origin) res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+  } else if (origin) {
     try {
       const o = new URL(origin);
       if (o.host === host || ['localhost', '127.0.0.1'].includes(o.hostname)) {
@@ -543,5 +555,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Living Bread Worship listening on http://${HOST}:${PORT}`);
+  console.log(`Living Bread Worship listening on http://localhost:${PORT} (bound to ${HOST}:${PORT} for LAN devices)`);
+  if (!env.FIREBASE_CONFIG) {
+    console.log('Notice: No FIREBASE_CONFIG found — running in local relay mode (cloud songs & setlists are unavailable here; use https://lbw.tulpho.workers.dev/ for cloud data).');
+  }
 });

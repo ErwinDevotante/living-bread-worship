@@ -1,7 +1,7 @@
 // Zero-lag local BroadcastChannel + localStorage snapshot + optional local SSE relay (OBS/Remote)
 // + optional Firestore live/{setId} sync + Chrome/Edge Window Management API second-screen detection.
 import { db, isLocal } from './store.js';
-import { companionApiOrigin } from './local-server.js';
+import { companionApiOrigin, isCompanionRelayHealthy, setCompanionRelayHealth } from './local-server.js';
 
 const syncErrLast = new Map();
 function reportSyncError(scope, err) {
@@ -16,7 +16,7 @@ function reportSyncError(scope, err) {
 }
 
 export function getRelayStatus() {
-  if (companionApiOrigin()) return 'local';
+  if (companionApiOrigin() && isCompanionRelayHealthy()) return 'local';
   if (!isLocal && globalThis.navigator?.onLine !== false) return 'cloud';
   return 'offline';
 }
@@ -90,9 +90,9 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
   writeLocalSnapshot(setId, safeState);
   emitBoothChannel(setId, { type: 'state', state: safeState });
 
-  // Local SSE relay (only when a companion server origin is active; never flood workers.dev)
+  // Local SSE relay (only when a verified companion server origin is configured/active; never flood workers.dev)
   const origin = companionApiOrigin();
-  if (origin) {
+  if (origin && isCompanionRelayHealthy()) {
     clearTimeout(relayTimer);
     relayTimer = setTimeout(() => {
       const body = JSON.stringify({ state: safeState, remotePin, pin: remotePin, sections: sections.slice(0, 16) });
@@ -100,21 +100,30 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
-      }).catch(() => {});
+      })
+        .then(res => setCompanionRelayHealth(res.ok))
+        .catch(() => setCompanionRelayHealth(false));
     }, 15);
   }
 
-  // Optional Firestore cloud sync for online OBS Browser Source & remote phone
+  // Optional Firestore cloud sync:
+  // - live/{setId} (team-only: includes remotePin, sections & internal metadata)
+  // - obsLive/{setId} (public get-only: slide text & layout ONLY — never whispers or PINs)
   if (!isLocal) {
     clearTimeout(cloudTimer);
     cloudTimer = setTimeout(() => {
-      const { pdfDataUrl: _, bgImage: __, ...cloudSafe } = safeState;
+      const { pdfDataUrl: _, bgImage: __, whisper: _w, whisperFrom: _wf, whisperStamp: _ws, memberWhisper: _mw, memberWhisperFrom: _mwf, memberWhisperStamp: _mws, ...cloudSafe } = safeState;
+      const stamp = Date.now();
       db.set(`live/${setId}`, {
         boothState: cloudSafe,
         ...(remotePin ? { remotePin } : {}),
         boothSections: sections.slice(0, 16).map(s => ({ idx: s.idx, name: s.name, short: s.short, kind: s.kind })),
-        boothStamp: Date.now(),
+        boothStamp: stamp,
       }, { merge: true }).catch(err => reportSyncError(setId, err));
+      db.set(`obsLive/${setId}`, {
+        boothState: cloudSafe,
+        boothStamp: stamp,
+      }, { merge: true }).catch(err => reportSyncError(`obsLive/${setId}`, err));
     }, 90);
   }
 }
@@ -263,9 +272,13 @@ export async function requestDisplayDetails() {
 export function launchProjectorWindow(setId, screenInfo = null) {
   const ext = screenInfo?.external || null;
   const url = `/show/${encodeURIComponent(setId)}${ext ? '?fs=1' : ''}`;
+  const left = ext ? (ext.left ?? ext.availLeft ?? 0) : 0;
+  const top = ext ? (ext.top ?? ext.availTop ?? 0) : 0;
+  const width = ext ? (ext.width ?? ext.availWidth ?? 1920) : 1280;
+  const height = ext ? (ext.height ?? ext.availHeight ?? 1080) : 720;
   const features = ext
-    ? `popup=yes,left=${ext.availLeft ?? ext.left ?? 0},top=${ext.availTop ?? ext.top ?? 0},width=${ext.availWidth ?? ext.width ?? 1280},height=${ext.availHeight ?? ext.height ?? 720}`
-    : 'popup=yes,width=1280,height=720';
+    ? `popup=yes,left=${left},top=${top},width=${width},height=${height}`
+    : `popup=yes,width=${width},height=${height}`;
 
   try {
     if (projectorRef && !projectorRef.closed) {
@@ -276,10 +289,10 @@ export function launchProjectorWindow(setId, screenInfo = null) {
     const win = window.open(url, `lbw-projector-${setId}`, features);
     if (!win) return { ok: false, blocked: true, url };
     projectorRef = win;
-    // Try moving cleanly to extended screen coordinates if allowed
+    // Place cleanly across the full extended screen
     if (ext) {
-      try { win.moveTo(ext.availLeft ?? ext.left ?? 0, ext.availTop ?? ext.top ?? 0); } catch {}
-      try { win.resizeTo(ext.availWidth ?? ext.width ?? 1280, ext.availHeight ?? ext.height ?? 720); } catch {}
+      try { win.moveTo(left, top); } catch {}
+      try { win.resizeTo(width, height); } catch {}
     }
     return { ok: true, reused: false, placedOnExternal: !!ext, win };
   } catch {

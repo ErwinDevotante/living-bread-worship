@@ -261,7 +261,7 @@ export function keyChangedFromHistory(songId, currentKey, sets = [], excludeSetI
 export function validatePrefsBackup(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const allowed = [
-    'theme', 'uiScale', 'showPractice', 'font', 'notation', 'instrument', 'countIn',
+    'theme', 'ecoMode', 'uiScale', 'showPractice', 'font', 'notation', 'instrument', 'countIn',
     'clickVolume', 'clickStyle', 'clickNudgeMs', 'split', 'mono', 'monoCheck', 'limiter',
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
@@ -273,7 +273,7 @@ export function validatePrefsBackup(obj) {
   return clean;
 }
 
-export function reconcileSetlistItem(item = {}, songById = new Map(), songByNorm = new Map()) {
+export function reconcileSetlistItem(item = {}, songById = new Map(), songByNorm = new Map(), opts = {}) {
   const sid = item.songId;
   const match = (sid && songById.get(sid)) || songByNorm.get(normTitle(item.title));
   if (!match) {
@@ -284,37 +284,91 @@ export function reconcileSetlistItem(item = {}, songById = new Map(), songByNorm
     }
     return { ...item, changed: false };
   }
+  const { forceSync = false, transpose = null } = opts || {};
+  const shouldSync = typeof forceSync === 'function' ? Boolean(forceSync(match, item)) : Boolean(forceSync);
+  if (!shouldSync) {
+    const changed =
+      item.songId !== match.id ||
+      item.title !== match.title ||
+      item.artist !== (match.artist || '') ||
+      item.topic !== (match.topic || '') ||
+      (!item.chart && Boolean(match.chart)) ||
+      (!item.key && Boolean(match.key));
+    if (!changed) return { ...item, changed: false };
+    return {
+      ...item,
+      songId: match.id,
+      title: match.title,
+      artist: match.artist || '',
+      topic: match.topic || item.topic || '',
+      chart: item.chart || match.chart || '',
+      key: item.key || match.key || '',
+      bpm: item.bpm || match.bpm || null,
+      youtube: item.youtube || match.youtube || '',
+      artwork: item.artwork || match.artwork || '',
+      changed: true,
+    };
+  }
+
+  const libKey = match.key || '';
+  const curKey = item.key || '';
+  const curOrig = item.origKey || curKey || libKey;
+  const isCustomKey = Boolean(curKey && curOrig && curKey !== curOrig);
+  const nextKey = isCustomKey ? curKey : (libKey || curKey);
+  const nextOrigKey = libKey || item.origKey || '';
+  let nextChart = String(match.chart || '').trim() ? match.chart : (item.chart || '');
+  if (isCustomKey && libKey && nextKey && libKey !== nextKey && typeof transpose === 'function') {
+    nextChart = transpose(nextChart, libKey, nextKey);
+  }
+  const nextBpm = match.bpm ?? item.bpm ?? null;
+  const nextBeats = match.beats || item.beats || 4;
+  const nextCapo = match.capo ?? item.capo ?? 0;
+  const nextYoutube = match.youtube ?? item.youtube ?? '';
+  const nextArtwork = match.artwork ?? item.artwork ?? '';
+  const nextTopic = match.topic || item.topic || '';
+  const nextMedleyIds = Array.isArray(match.medleyIds) ? match.medleyIds : item.medleyIds;
   const changed =
     item.songId !== match.id ||
     item.title !== match.title ||
-    item.artist !== (match.artist || '') ||
-    item.topic !== (match.topic || '') ||
-    !item.chart && match.chart ||
-    !item.key && match.key;
+    (item.artist || '') !== (match.artist || '') ||
+    (item.topic || '') !== nextTopic ||
+    (item.chart || '') !== (nextChart || '') ||
+    (item.key || '') !== (nextKey || '') ||
+    (item.origKey || '') !== (nextOrigKey || '') ||
+    (item.bpm ?? null) !== nextBpm ||
+    (item.beats || 4) !== nextBeats ||
+    (item.capo ?? 0) !== nextCapo ||
+    (item.youtube || '') !== nextYoutube ||
+    (item.artwork || '') !== nextArtwork ||
+    JSON.stringify(item.medleyIds || []) !== JSON.stringify(nextMedleyIds || []);
   if (!changed) return { ...item, changed: false };
   return {
     ...item,
     songId: match.id,
     title: match.title,
     artist: match.artist || '',
-    topic: match.topic || item.topic || '',
-    chart: item.chart || match.chart || '',
-    key: item.key || match.key || '',
-    bpm: item.bpm || match.bpm || null,
-    youtube: item.youtube || match.youtube || '',
-    artwork: item.artwork || match.artwork || '',
+    topic: nextTopic,
+    chart: nextChart,
+    key: nextKey,
+    origKey: nextOrigKey,
+    bpm: nextBpm,
+    beats: nextBeats,
+    capo: nextCapo,
+    youtube: nextYoutube,
+    artwork: nextArtwork,
+    ...(Array.isArray(nextMedleyIds) && nextMedleyIds.length ? { medleyIds: nextMedleyIds } : {}),
     changed: true,
   };
 }
 
-export function reconcileSetlistItems(set = {}, songs = []) {
+export function reconcileSetlistItems(set = {}, songs = [], opts = {}) {
   const items = set?.items || [];
   if (!items.length || !songs.length) return { items, changed: false };
   const songById = new Map(songs.map(s => [s.id, s]));
   const songByNorm = new Map(songs.map(s => [normTitle(s.title), s]));
   let anyChanged = false;
   const nextItems = items.map(it => {
-    const res = reconcileSetlistItem(it, songById, songByNorm);
+    const res = reconcileSetlistItem(it, songById, songByNorm, opts);
     if (res.changed) anyChanged = true;
     return res;
   });

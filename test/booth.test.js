@@ -143,13 +143,16 @@ test('extractBibleRange skips empty merged verse tags and handles ranges', async
   assert.equal(extractBibleRange(chapter, 2, 3).length, 0);
 });
 
-test('buildDualScriptureSlides and wrapObsLowerThird handle tl/en/bilingual and 2-line wrap', async () => {
+test('buildDualScriptureSlides and wrapObsLowerThird handle tl/en/bilingual, whole-verse fitting, and 2-line wrap', async () => {
   const { buildDualScriptureSlides, wrapObsLowerThird } = await import('../src/app/booth-utils.js');
-  const tl = [{ n: 16, text: 'Sapagkat gayon na lamang ang pag-ibig ng Diyos sa sangkatauhan' }];
-  const en = [{ n: 16, text: 'For God so loved the world that he gave his one and only Son' }];
-  const bi = buildDualScriptureSlides('Juan 3:16', tl, en, 'bilingual', 150);
+  const tl = [{ n: 16, text: 'Sapagkat gayon na lamang ang pag-ibig ng Diyos sa sangkatauhan, kaya ibinigay niya ang kanyang kaisa-isang Anak, upang ang sinumang sumampalataya sa kanya ay hindi mapahamak, kundi magkaroon ng buhay na walang hanggan.' }];
+  const en = [{ n: 16, text: 'For God so loved the world that he gave his one and only Son, that whoever believes in him shall not perish but have eternal life.' }];
+  const bi = buildDualScriptureSlides('Juan 3:16', tl, en, 'bilingual', 120);
   assert.equal(bi.length, 1);
+  assert.equal(bi[0].lines[0], tl[0].text);
   assert.equal(bi[0].secondary[0], en[0].text);
+  const splitMode = buildDualScriptureSlides('Juan 3:16', tl, en, 'bilingual', 120, false);
+  assert.ok(splitMode.length >= 2);
   const enOnly = buildDualScriptureSlides('Juan 3:16', tl, en, 'en', 150);
   assert.equal(enOnly[0].lines[0], en[0].text);
   assert.deepEqual(enOnly[0].secondary, []);

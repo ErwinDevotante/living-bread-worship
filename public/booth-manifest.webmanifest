@@ -6,7 +6,6 @@
   "start_url": "/booth",
   "scope": "/booth",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone"],
   "background_color": "#0f172a",
   "theme_color": "#14384c",
   "icons": [

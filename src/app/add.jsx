@@ -240,14 +240,16 @@ export function EditItem({ set, item, onClose }) {
   const u = user.use(), appRole = useAppRole(), song = useDoc(item.songId ? 'songs/' + item.songId : null), own = song && canManageRecord(song, u, appRole), [both, setBoth] = useState(true);
   return <Editor song={item} item title={`Edit ${item.title}`} onClose={onClose} extra={own && <label class="check"><input type="checkbox" checked={both} onChange={e => setBoth(e.target.checked)} />Also update in church library</label>} onSave={async d => {
     const rawTitle = (d.title || '').trim() || 'Untitled';
-    const f = fields(d), now = await db.get('setlists/' + set.id);
-    await putItems(now, now.items.map(x => (x.id === item.id ? { ...x, ...f } : x)), `edited ${f.title}`);
+    const f = fields(d), now = (await db.get('setlists/' + set.id).catch(() => null)) || set;
+    const itemPatch = own && both ? { ...f, origKey: f.key || item.origKey || '' } : f;
+    await putItems(now, now.items.map(x => (x.id === item.id ? { ...x, ...itemPatch } : x)), `edited ${f.title}`);
     if (own && both) {
       const topic = detectTopic({ title: f.title, tags: song.tags || [], genre: song.genre || '', chart: f.chart });
-      await db.update('songs/' + song.id, { ...f, topic, updatedAt: Date.now() });
-      await propagateSongToSetlists({ ...song, ...f, topic }, {}, u, appRole).catch(() => {});
+      const updatedAt = Date.now();
+      await db.update('songs/' + song.id, { ...f, topic, updatedAt });
+      await propagateSongToSetlists({ ...song, ...f, topic, updatedAt }, {}, u, appRole).catch(() => {});
     }
-    if (f.title !== rawTitle) toast(`Saved · Titled "${f.title}"`, false, attempt(async () => { const cur = await db.get('setlists/' + set.id); await putItems(cur, cur.items.map(x => (x.id === item.id ? { ...x, title: rawTitle } : x)), `renamed ${rawTitle}`); if (own && both) { await db.update('songs/' + song.id, { title: rawTitle, updatedAt: Date.now() }); await propagateSongToSetlists({ ...song, ...f, title: rawTitle }, {}, u, appRole).catch(() => {}); } }), 'Keep as typed');
+    if (f.title !== rawTitle) toast(`Saved · Titled "${f.title}"`, false, attempt(async () => { const cur = (await db.get('setlists/' + set.id).catch(() => null)) || set; await putItems(cur, cur.items.map(x => (x.id === item.id ? { ...x, title: rawTitle } : x)), `renamed ${rawTitle}`); if (own && both) { const updatedAt = Date.now(); await db.update('songs/' + song.id, { title: rawTitle, updatedAt }); await propagateSongToSetlists({ ...song, ...f, title: rawTitle, updatedAt }, {}, u, appRole).catch(() => {}); } }), 'Keep as typed');
     else toast('Saved');
     onClose();
   }} />;

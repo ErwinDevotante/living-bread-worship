@@ -151,6 +151,14 @@ export async function deletePdfDeck(deck) {
 /* ---------- Booth Run-of-Show Persistence ---------- */
 const PREFS_ID = '__global_prefs__';
 
+export const DEFAULT_ANNOUNCEMENTS = [
+  { id: 'preset-welcome', title: 'Welcome to Jesus the Living Bread Church', body: 'We are glad you are worshipping with us today!\nPlease silence phones during the Word.', footer: 'Jesus the Living Bread Church' },
+  { id: 'preset-offering', title: 'Tithes & Offering', body: 'Each of you should give what you have decided in your heart to give,\nnot reluctantly or under compulsion, for God loves a cheerful giver.\n2 Corinthians 9:7', footer: 'Jesus the Living Bread Church' },
+  { id: 'preset-midweek', title: 'Midweek Prayer Meeting', body: 'Every Wednesday · 7:00 PM – 9:00 PM\nCome join us for worship, prayer, and the Word.', footer: 'Jesus the Living Bread Church' },
+  { id: 'preset-youth', title: 'Sunday Worship Service', body: 'Every Sunday · 9:30 AM – 11:30 AM\nInvite your family and friends next week!', footer: 'Jesus the Living Bread Church' },
+  { id: 'preset-closing', title: 'God Bless You!', body: 'May the grace of the Lord Jesus Christ be with you all.\nHave a blessed week ahead!', footer: 'Jesus the Living Bread Church' },
+];
+
 export async function loadRunOfShow(setId) {
   return files('booth_sets', s => s.get(setId)).catch(() => null);
 }
@@ -167,6 +175,10 @@ export async function loadBoothPrefs() {
     readingQueue: Array.isArray(rec?.readingQueue) ? rec.readingQueue : [],
     customBgDataUrl: typeof rec?.customBgDataUrl === 'string' ? rec.customBgDataUrl : '',
     lastSetup: rec?.lastSetup && typeof rec.lastSetup === 'object' ? rec.lastSetup : null,
+    showOperatorClock: rec?.showOperatorClock === true,
+    wholeVerseSlides: rec?.wholeVerseSlides !== false,
+    defaultAnnounceFooter: typeof rec?.defaultAnnounceFooter === 'string' && rec.defaultAnnounceFooter.trim() ? rec.defaultAnnounceFooter : 'Jesus the Living Bread Church',
+    savedAnnouncements: Array.isArray(rec?.savedAnnouncements) && rec.savedAnnouncements.length ? rec.savedAnnouncements : DEFAULT_ANNOUNCEMENTS,
   };
 }
 

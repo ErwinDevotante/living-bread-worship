@@ -131,12 +131,22 @@ service cloud.firestore {
       }
     }
 
-    // Live stage sync (song, section, scroll, cues): all signed-in view; Leaders/Super Admins broadcast setlists; global booth channels stay accessible to team.
+    // Live stage sync (song, section, scroll, cues, whispers): all signed-in view; Leaders/Super Admins broadcast setlists; global booth channels stay accessible to team.
     match /live/{id} {
       function isGlobalBooth() {
         return id in ['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default'];
       }
       allow read: if signedIn();
+      allow write: if signedIn() && (isGlobalBooth() || isAppLeader(me()));
+    }
+
+    // Public OBS Studio Browser Source projection (slide text/style only; never whispers, PINs, or member data).
+    match /obsLive/{id} {
+      function isGlobalBooth() {
+        return id in ['global-free', 'countdown-default', 'bible-default', 'announce-default', 'pdf-default'];
+      }
+      allow get: if true;
+      allow list: if false;
       allow write: if signedIn() && (isGlobalBooth() || isAppLeader(me()));
     }
 

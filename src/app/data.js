@@ -150,6 +150,8 @@ export async function createSetlist(rawTitle, date, opts = {}) {
   return id;
 }
 
+const transposeForSync = (chart, fromKey, toKey) => transposeText(chart, M.semitonesBetween(fromKey, toKey), toKey);
+
 export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u, appRole) {
   if (!song?.id || !isLeaderOrAdmin(appRole)) return 0;
   const sets = await readListOnce('setlists', { limit: 300 }).catch(() => []);
@@ -157,7 +159,7 @@ export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u,
   let updated = 0;
   for (const st of sets) {
     if (!st.items?.length) continue;
-    const { items, changed } = reconcileSetlistItems(st, [song]);
+    const { items, changed } = reconcileSetlistItems(st, [song], { forceSync: true, transpose: transposeForSync });
     const hasDropped = items.some(it => dropSet.has(it.songId));
     if (!changed && !hasDropped) continue;
     const fixed = items.map(({ changed: _c, ...it }) => (dropSet.has(it.songId) ? { ...it, songId: song.id } : it));
@@ -170,14 +172,21 @@ export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u,
 const syncedSig = new Set();
 export async function syncAllSetlistsWithLibrary(songs = [], sets = [], u, appRole) {
   if (!u || !sets.length || !isLeaderOrAdmin(appRole)) return 0;
+  const maxSongUpd = songs.reduce((m, s) => Math.max(m, Number(s.updatedAt || 0)), 0);
   let updated = 0;
   for (const st of sets) {
-    const sig = `${st.id}:${st.updatedAt || 0}:${st.title || ''}:${songs.length}`;
+    const sig = `${st.id}:${st.updatedAt || 0}:${st.title || ''}:${songs.length}:${maxSongUpd}`;
     if (syncedSig.has(sig)) continue;
     syncedSig.add(sig);
 
     const hasItems = Boolean(st.items?.length && songs.length);
-    const { items, changed } = hasItems ? reconcileSetlistItems(st, songs) : { items: st.items || [], changed: false };
+    const setTs = Number(st.updatedAt || st.createdAt || 0);
+    const { items, changed } = hasItems
+      ? reconcileSetlistItems(st, songs, {
+          forceSync: match => Number(match.updatedAt || 0) > setTs,
+          transpose: transposeForSync,
+        })
+      : { items: st.items || [], changed: false };
     const titleChanged = shouldRenameSundaySetlist(st);
     if (!changed && !titleChanged) continue;
 

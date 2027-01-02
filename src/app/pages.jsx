@@ -17,7 +17,7 @@ import { pins, pinning, refreshPins, unpinAll, useSet, useSets } from './pins.js
 import { TEAM_ROLES } from './onboarding.jsx';
 import { ActiveDevicesSection, removeSession } from './sessions.jsx';
 import { TrackModal, deleteTrack, saveTrack, size } from './track.jsx';
-import { downloadCompanionLauncher, getCloudGpuUrl, getCompanionUrl, probeCompanion, setCloudGpuUrl, setCompanionUrl } from './local-server.js';
+import { DEFAULT_COMPANION_URL, downloadCompanionLauncher, getCloudGpuUrl, getCompanionUrl, normalizeServerUrl, probeCompanion, setCloudGpuUrl, setCompanionUrl } from './local-server.js';
 import { Art, Choice, Empty, Face, Field, Icon, IconBtn, Link, Loading, MemberName, Menu, Modal, SetDateBadge, Tabs, api, attempt, config, confirmBox, go, needUser, panel, prefs, rating, recent, setPref, share, store, toast, useAction, useDoc, useLastSynced, useList, useNet, user } from './ui.jsx';
 
 const has = (s, q) => `${s.title} ${s.artist} ${(s.tags || []).join(' ')} ${s.genre || ''}`.toLowerCase().includes(q.toLowerCase());
@@ -206,6 +206,7 @@ export function Songs() {
   </div>;
 }
 function MedleyLinkModal({ song, library, onClose }) {
+  const u = user.use(), appRole = useAppRole();
   const parts = splitMedleyParts(song.title);
   const [selected, setSelected] = useState(() => new Set(Array.isArray(song.medleyIds) ? song.medleyIds : []));
   const candidates = library.filter(x => x.id !== song.id && parts.some(pt => (x.title || '').toLowerCase().includes(pt.toLowerCase()))).concat(
@@ -213,7 +214,9 @@ function MedleyLinkModal({ song, library, onClose }) {
   );
   const toggle = id => setSelected(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const save = attempt(async () => {
-    await db.update('songs/' + song.id, { medleyIds: [...selected], updatedAt: Date.now() });
+    const medleyIds = [...selected], updatedAt = Date.now();
+    await db.update('songs/' + song.id, { medleyIds, updatedAt });
+    await propagateSongToSetlists({ ...song, medleyIds, updatedAt }, {}, u, appRole).catch(() => {});
     toast('Linked medley songs');
     onClose();
   });
@@ -238,7 +241,7 @@ export function SongPage({ id, editing }) {
   const r = rating(song);
   const save = attempt(async () => { if (!needUser()) return; if (saved) return db.del(`users/${u.uid}/saved/${id}`); const { id: _, ratings, ...s } = song; await db.set(`users/${u.uid}/saved/${id}`, s); toast('Saved'); });
   const download = attempt(async () => { toast('Downloading'); await offline.save(Object.values(track?.stems || {})); toast('Ready to use without internet on this device'); });
-  return <><SongView song={song} track={track} canEdit={canEdit} onTrack={attempt(p => saveTrack(track, p))} onSplit={canEdit ? () => setTracking(true) : null} onKey={canEdit ? async (key, by) => { const was = song.key || M.guessKey(M.parseChart(song.chart)) || 'C'; await db.update('songs/' + id, { key, chart: transposeText(song.chart, by, key), updatedAt: Date.now() }); if (track && !track.key) await db.update('tracks/' + track.id, { key: was }); toast(`Saved in ${key}`); } : null} title={song.title}
+  return <><SongView song={song} track={track} canEdit={canEdit} onTrack={attempt(p => saveTrack(track, p))} onSplit={canEdit ? () => setTracking(true) : null} onKey={canEdit ? async (key, by) => { const was = song.key || M.guessKey(M.parseChart(song.chart)) || 'C'; const nextChart = transposeText(song.chart, by, key), updatedAt = Date.now(); await db.update('songs/' + id, { key, chart: nextChart, updatedAt }); if (track && !track.key) await db.update('tracks/' + track.id, { key: was }); await propagateSongToSetlists({ ...song, key, chart: nextChart, updatedAt }, {}, u, appRole).catch(() => {}); toast(`Saved in ${key}`); } : null} title={song.title}
     sub={<>{song.artist || 'Unknown artist'}{creator && <> · Added by <MemberName name={creator.name || song.ownerName} role={creator.role} role2={creator.role2} /></>}{r.n > 0 && <span class="stars"><Icon n="star" fill="currentColor" />{r.avg.toFixed(1)} ({r.n})</span>}</>} back={() => go('/songs')}
     action={canEdit ? <button class="main wide" onClick={() => needUser() && setAdding(true)}><Icon n="plus" />Setlist</button> : <button class="wide" onClick={save}><Icon n="save" />{saved ? 'Saved' : 'Save'}</button>}
     menu={[canEdit && ['edit', 'Edit', () => go(`/songs/${id}/edit`)], canEdit && !track && ['music', 'Add a backing track', () => setTracking(true)], ['save', saved ? 'Remove from saved' : 'Save bookmark', save], track && ['download', 'Keep the track offline', download], u && ['clock', 'When we sang it', () => setPast(true)], ['star', 'Rate', () => needUser() && setRate(true)], canEdit && track && ['x', 'Remove backing track', attempt(async () => { if (await confirmBox('Remove the backing track?', 'It will be deleted for everyone, including from setlists.', 'Remove track')) { await db.update('songs/' + id, { trackId: null }); await deleteTrack(track, true); } })], canEdit && ['trash', 'Delete song', async () => { if (await delSong(song)) go('/songs'); }, true]].filter(Boolean)} />
@@ -354,6 +357,7 @@ export function SetlistPage({ id }) {
           {editor && !q ? <span class="handle" title="Drag to move" {...grab(i)}><Icon n="drag" /><span class="n">{i + 1}</span></span> : <span class="n">{i + 1}</span>}<Link class="hit" to={`/perform/${id}/${it.id}`} draggable={false}><span class="names"><b>{it.title}{it.medleyNext && i < items.length - 1 ? <span class="medley-badge" title="Seamless medley into next song"> ↷</span> : null}</b><span>{[!it.chart?.trim() && 'No chart yet', it.leads && `${it.leads} leads`, it.order?.length > 0 && 'Arranged', it.artist, it.note].filter(Boolean).join('. ')}</span></span></Link>
           <span class="facts">{(() => { const chg = keyChangedFromHistory(it.songId, it.key, allSetsForHist || [], id); return chg ? <span class="tag warn" title={`Previously sung in ${chg.key} on ${chg.date}`}>Was {chg.key}</span> : null; })()}{(() => { const pv = i > 0 ? pivotChord(items[i - 1]?.key, it.key) : null; return pv ? <span class="pivot-tip wideonly" title={pv}>Pivot</span> : null; })()}{!it.chart?.trim() && <button class="tag warn" onClick={() => editor && setEdit(it)}>No chart</button>}{tracks?.items?.[it.id] && <span class="tag">Track</span>}{it.bpm && <span class="wideonly">{it.bpm} BPM</span>}</span>
           {editor ? <><select class="keytag" aria-label={`Key for ${it.title}`} value={it.key} onChange={e => rekey(it, e.target.value)}>{!it.key && <option value="">Key</option>}{(M.isMinor(it.key) ? M.MINOR_KEYS : M.KEYS).map(k => <option>{k}</option>)}</select>
+            <IconBtn n="edit" class="setlist-edit-btn" label={`Edit ${it.title}`} onClick={() => setEdit(it)} />
             <Menu label={`More for ${it.title}`} items={[['edit', 'Edit words and chords', () => setEdit(it)], ['order', it.order?.length ? 'Change the arrangement' : 'Arrange the parts', () => setOrder(it)], i < items.length - 1 && ['link', it.medleyNext ? 'Unlink medley' : 'Medley into next', () => toggleMedley(it)], ['note', it.note || it.leads ? 'Change singer or note' : 'Add a singer or note', () => setNote(it)], ['up', 'Move up', () => move(i, i - 1), false, i === 0], ['down', 'Move down', () => move(i, i + 1), false, i === items.length - 1], ['trash', 'Remove', () => del(it), true]].filter(Boolean)} /></> : it.key && <span class="keytag">{it.key}</span>}</li>; })}</ol>
           : <Empty title={q ? 'No songs match' : 'This setlist is empty'}>{editor && !q && <p>Add songs you have, or make a new one from the sidebar.</p>}</Empty>}
       </div>
@@ -499,7 +503,7 @@ export function Perform({ id, itemId }) {
   return <><nav class={'setbar' + (on ? ' on' : '') + (following ? ' following' : '') + (stageLock ? ' stage-locked' : '')} aria-label="Setlist"><div class="row tight"><IconBtn n="x" label="Leave" disabled={stageLock} onClick={() => !stageLock && go('/setlists/' + id)} /><i class={`sync-dot ${!netOn ? 'red' : on ? 'green' : 'amber'}`} title={!netOn ? 'Offline' : on ? 'Live synced' : 'Standby'} />{prefs.get().showClock !== false && <span class="stage-clock">{clock}</span>}<IconBtn n={stageLock ? 'lock' : 'unlock'} label={stageLock ? 'Unlock Stage Mode' : 'Lock Stage Mode'} aria-pressed={stageLock} onClick={() => { setStageLock(v => !v); toast(!stageLock ? 'Stage Mode locked (swipes & Back guarded)' : 'Stage Mode unlocked'); }} />{document.fullscreenEnabled && <IconBtn n="full" label="Full screen" class="fs" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />}</div>
     <div class="pick"><IconBtn n="back" label="Previous song" disabled={i === 0 || following} onClick={() => open(i - 1)} /><select aria-label="Song" value={it.id} disabled={following} onChange={e => go(`/perform/${id}/${e.target.value}`)}>{items.map((x, n) => <option value={x.id}>{n + 1}. {x.title}</option>)}</select><IconBtn n="next" label="Next song" disabled={i === items.length - 1 || following} onClick={() => open(i + 1)} /></div>
     <div class="row">{leading ? <><b class="livedot">You're leading</b><button onClick={stop}>Stop</button></> : on ? (() => { const sameUser = live.uid === u?.uid; return <><b class="livedot">{sameUser ? 'Live on another device' : away ? `${live.name} is leading` : `Following ${live.name}`}</b>{!sameUser && <button onClick={() => setAway(!away)}>{away ? 'Follow' : 'Look around'}</button>}{(editor || sameUser) && <button class={sameUser ? 'main' : ''} onClick={() => { setAway(false); send.current({ section: 0 }); }}>{sameUser ? 'Switch lead here' : 'Lead instead'}</button>}</>; })() : editor && <button class="main" onClick={() => { setAway(false); send.current({ section: 0 }); }}><Icon n="live" /><span>Lead<span class="wideonly"> the team</span></span></button>}</div></nav>
-    <SongView key={it.id} song={it} origKey={it.origKey || origSong?.key || ''} medley={medleyInfo} setId={id} track={t} canEdit={editor} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
+    <SongView key={it.id} song={it} origKey={it.origKey || origSong?.key || ''} medley={medleyInfo} setId={id} track={t} canEdit={editor} onEdit={editor ? () => setEdit(it) : null} onTrack={t ? onTrack : null} menu={[editor && ['edit', 'Edit words and chords', () => setEdit(it)], editor && ['order', 'Arrange the parts', () => setOrder(true)]].filter(Boolean)} note={[it.leads && `${it.leads} leads.`, it.note].filter(Boolean).join(' ')} title={it.title} sub={[it.artist, (t?.bpm || it.bpm) && `${Math.round(t?.bpm || it.bpm)} BPM`].filter(Boolean).join(', ')}
       onKey={editor ? async (k, by) => { await putItems(set, items.map(x => (x.id === it.id ? { ...x, key: k, chart: transposeText(x.chart, by, k) } : x)), `changed ${it.title} to ${k}`); toast(`Saved in ${k}`); } : null}
       next={nextIt && !following ? { title: nextIt.title, go: () => open(i + 1) } : null}
       live={{ leading, publish: leading ? p => { if (JSON.stringify(p) !== JSON.stringify(last.current)) send.current(p); } : null, publishCue: leading ? cue => send.current({ cue, cueStamp: Date.now() }) : null, at: following && live.itemId === it.id ? live : null, whisper: live?.whisper, whisperStamp: live?.whisperStamp, whisperFrom: live?.whisperFrom }} />
@@ -1056,6 +1060,7 @@ export function Settings({ onClose }) {
     </form>}
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
       <label class="slider">App text size <output>{Math.round((p.uiScale ?? 1) * 100)}%</output><input type="range" min="0.85" max="1.3" step="0.05" value={p.uiScale ?? 1} onInput={e => setPref({ uiScale: +e.target.value })} /></label>
+      <label class="switch"><input type="checkbox" checked={p.ecoMode !== false} onChange={e => setPref({ ecoMode: e.target.checked })} /><span><b>Minimal resource mode (Eco)</b><small>Turns off blur, heavy shadows, and background motion so laptops and phones run fast.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.notificationsEnabled} onChange={async e => {
         const want = e.target.checked;
         if (want && typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -1114,21 +1119,25 @@ export function Settings({ onClose }) {
 }
 
 function CompanionSettings() {
-  const [url, setUrl] = useState(() => getCompanionUrl());
+  const [url, setUrl] = useState(() => getCompanionUrl() || DEFAULT_COMPANION_URL);
   const [gpuUrl, setGpuUrl] = useState(() => getCloudGpuUrl());
   const [status, setStatus] = useState('');
   const [checking, setChecking] = useState(false);
 
   const check = async (target = url) => {
+    const cleanTarget = normalizeServerUrl(target) || DEFAULT_COMPANION_URL;
+    setUrl(cleanTarget);
+    setCompanionUrl(cleanTarget);
     setChecking(true);
     setStatus('Checking connection…');
     try {
-      const hit = await probeCompanion(target);
+      const hit = await probeCompanion(cleanTarget);
       if (hit) {
         setUrl(hit.url);
-        setStatus(`Connected to ${hit.url}${hit.status?.capture ? ' (YouTube M4A ready)' : ''}`);
+        const modeNote = hit.status?.localRelayOnly ? ' · local relay only' : '';
+        setStatus(`Connected to ${hit.url}${hit.status?.capture ? ' (YouTube M4A ready)' : ''}${modeNote}`);
       } else {
-        setStatus('Not found. Start the launcher on your church laptop or check the LAN IP.');
+        setStatus('Not reachable. Run node server.mjs on your church laptop and use http://localhost:3000 (not 0.0.0.0 or https://).');
       }
     } finally {
       setChecking(false);
@@ -1136,15 +1145,15 @@ function CompanionSettings() {
   };
 
   return <div class="companion-box field">
-    <span>Church Companion (YouTube M4A & local OBS relay)</span>
-    <small>Run on your church laptop for local OBS SSE updates and direct YouTube 128 kbps M4A capture via <code>node server.mjs</code> (<code>yt-dlp</code> + <code>ffmpeg</code>).</small>
+    <span>Church Companion (optional local OBS relay &amp; YouTube M4A)</span>
+    <small>Not required for OBS on <code>https://lbw.tulpho.workers.dev/obs/&lt;setlist-id&gt;</code>. Run <code>node server.mjs</code> only for local LAN relay or YouTube 128 kbps M4A capture, using <code>http://localhost:3000</code> (never <code>0.0.0.0</code>).</small>
     <div class="row tight">
       <button type="button" onClick={() => downloadCompanionLauncher('mac')}><Icon n="download" />Mac (.command)</button>
       <button type="button" onClick={() => downloadCompanionLauncher('win')}><Icon n="download" />Windows (.bat)</button>
     </div>
     <div class="row tight">
-      <input class="grow" value={url} onInput={e => setUrl(e.target.value)} placeholder="http://192.168.1.50:3000 or localhost:3000" aria-label="Church Companion URL" />
-      <button type="button" onClick={() => { setCompanionUrl(url); check(url); }} disabled={checking}>{checking ? 'Checking…' : 'Save & test'}</button>
+      <input class="grow" value={url} onInput={e => setUrl(e.target.value)} placeholder="http://localhost:3000 or http://192.168.1.50:3000" aria-label="Church Companion URL" />
+      <button type="button" onClick={() => check(url)} disabled={checking}>{checking ? 'Checking…' : 'Save & test'}</button>
     </div>
     {status && <small>{status}</small>}
     <div class="field" style="margin-top:8px">
