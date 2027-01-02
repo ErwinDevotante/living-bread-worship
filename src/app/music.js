@@ -16,17 +16,18 @@ export const noteName = (p, key = 'C') => (FLAT_KEYS.has(key) ? FLAT : SHARP)[mo
 export const keyRoot = k => pitch(k || 'C');
 export const isMinor = k => /m$/.test(k || '');
 
-const CHORD = /^([A-G][#b]?)((?:maj|min|dim|aug|sus|add|omit|no|alt|m|M|°|ø|\+|-|Δ|[#b]?\d+|[(),])*)(?:\/([A-G][#b]?))?$/;
+const CHORD = /^([A-G][#b]?)((?:maj|min|dim|aug|sus|add|omit|no|alt|m|M|°|ø|\+|-|Δ|[#b]?\d+|[(),])*)(?:\/([A-G][#b]?)(m(?!aj)|min|dim|aug|\d)?)?$/;
 export function parseChord(s) {
   const m = CHORD.exec(s);
-  return m && { root: pitch(m[1]), quality: m[2], bass: m[3] ? pitch(m[3]) : null };
+  return m && { root: pitch(m[1]), quality: m[2], bass: m[3] ? pitch(m[3]) : null, bassQuality: m[4] || '' };
 }
-const FILLER = /^(\||\|\||\|:|:\||%|-|x\d+|\(x?\d+x?\)|N\.?C\.?|\/|~|\.+)$/i;
+const FILLER = /^([()[\]|{}]+|\|\||\|:|:\||%|[-–—]+|->|x\d+|\(?x?\d+x?\)?|N\.?C\.?|\/|~|\.+|,|;|:)$/i;
+const cleanChordTok = x => String(x || '').replace(/^[[(|,–—-]+|[\])|,.;:–—-]+$/g, '');
 export function isChordLine(line) {
-  const t = line.trim().split(/\s+/).filter(Boolean);
+  const t = String(line || '').trim().split(/\s+/).filter(Boolean);
   if (!t.length) return false;
-  const chords = t.filter(x => parseChord(x.replace(/^[[(|]+|[\])|]+$/g, '')));
-  return chords.length > 0 && t.every(x => FILLER.test(x) || parseChord(x.replace(/^[[(|]+|[\])|]+$/g, '')));
+  const chords = t.filter(x => parseChord(cleanChordTok(x)));
+  return chords.length > 0 && t.every(x => FILLER.test(x) || parseChord(cleanChordTok(x)));
 }
 
 export function transposeKey(key, by) {
@@ -41,14 +42,14 @@ export function semitonesBetween(from, to) {
 export function transposeChord(chord, by, key) {
   const c = parseChord(chord);
   if (!c) return chord;
-  return noteName(c.root + by, key) + c.quality + (c.bass == null ? '' : '/' + noteName(c.bass + by, key));
+  return noteName(c.root + by, key) + c.quality + (c.bass == null ? '' : '/' + noteName(c.bass + by, key) + (c.bassQuality || ''));
 }
 // Nashville numbers count from the major scale, so A minor charts use C as 1.
 export function toNumber(chord, key) {
   const c = parseChord(chord);
   if (!c) return chord;
   const tonic = keyRoot(key) + (isMinor(key) ? 3 : 0);
-  return NUMBERS[mod(c.root - tonic)] + c.quality + (c.bass == null ? '' : '/' + NUMBERS[mod(c.bass - tonic)]);
+  return NUMBERS[mod(c.root - tonic)] + c.quality + (c.bass == null ? '' : '/' + NUMBERS[mod(c.bass - tonic)] + (c.bassQuality || ''));
 }
 export function chordNotes(chord) {
   const c = parseChord(chord);
@@ -91,9 +92,30 @@ export function guitarShape(chord) {
   return (useE ? E_SHAPE : A_SHAPE)[q].map(f => (f == null ? null : f + (useE ? e : a)));
 }
 
-const HEAD = /^\s*(?:\[([^\]]+)\]|((?:verse|chorus|pre-?chorus|bridge|intro|outro|tag|interlude|instrumental|refrain|ending|turnaround|vamp|coda|solo|hook|breakdown)(?:\s*\d+)?)\s*:?)\s*$/i;
+const SEC_WORDS = 'verse|chorus|pre-?chorus|post-?chorus|bridge|intro|introduction|outro|tag|interlude|instrumental|refrain|ending|turnaround|vamp|coda|solo|hook|breakdown|koro|talata|berso';
+const HEAD = new RegExp(`^\\s*(?:\\[([^\\]]+)\\]|((?:(?:repeat|final|last)\\s+)?(?:${SEC_WORDS})(?:\\s*(?:\\d+|[ivx]{1,4}|[ab]))?)\\s*:?)\\s*$`, 'i');
+const HEAD_CUE = new RegExp(`^\\s*[\\[(]?((?:(?:repeat|final|last)\\s+)?(?:${SEC_WORDS})(?:\\s*(?:\\d+|[ivx]{1,4}|[ab]))?)\\s*[-:–]+\\s*([^\\]\\n]{2,64})[\\])]?\\s*$`, 'i');
+const BAND_CUE_WORDS = /\b(bass|drums?|keys?|piano|guitar|acoustic|electric|band|full\s*band|all\s*in|soft(?:ly)?|build(?:ing)?|quiet(?:ly)?|swell|pad|vocals?\s*only|only|instr(?:umental)?|acapella|a\s*capella|down|up|break|hold|fade|repeat|x\d|\d+x|modulate|key\s*change)\b/i;
+const STANDALONE_CUE = /^\s*(?:\*{0,2}(?:full\s*band|bass\s*only|drums?\s*(?:only|in|out)|keys?\s*only|piano\s*only|guitar\s*only|acoustic\s*only|vocals?\s*only|all\s*in|build(?:\s*up)?|bring\s*it\s*down|instr(?:umental)?|repeat\s*(?:\d+x|x?\d+)|\(?\s*(?:x\s?\d+|\d+\s?x)\s*\)?)\*{0,2})\s*:?\s*$/i;
 const CUE = /^\s*@(guitar|piano|keys|bass|drums|others?|all)\s*:\s*(.+)$/i;
-const cap = s => s.replace(/\b[a-z]/g, x => x.toUpperCase());
+const cap = s => String(s || '').replace(/\b[a-z]/g, x => x.toUpperCase());
+
+export function cleanDisplayLyric(raw = '') {
+  let s = String(raw || '').replace(/♯/g, '#').replace(/♭/g, 'b');
+  if (!s.trim()) return '';
+  if (isChordLine(s) || STANDALONE_CUE.test(s) || CUE.test(s)) return '';
+  // Remove inline [Chord] annotations or multi-chord [G D] groups
+  s = s.replace(/\[([^\]]+)\]/g, (m, inner) => (isChordLine(inner) ? '' : m));
+  // Remove parenthesized chord-only groups like (A - Asus - A) while keeping vocal echoes like (Sa'yo)
+  s = s.replace(/\(([^)]+)\)/g, (m, inner) => (isChordLine(inner) ? '' : m));
+  // Strip trailing/leading unbalanced chord fragments like "May awit ( A" or "- Asus - A )"
+  s = s.replace(/\(\s*([A-G][#b]?[^\s)]*(?:\s*[-–—,/]\s*[A-G][#b]?[^\s)]*)*)\s*$/, (_, inner) => (isChordLine(inner) ? '' : _));
+  s = s.replace(/^\s*(?:[-–—]+\s*)?([A-G][#b]?[^\s)]*(?:\s*[-–—,/]\s*[A-G][#b]?[^\s)]*)*)\s*\)/, (_, inner) => (isChordLine(inner) ? '' : _));
+  s = s.replace(/\s+/g, ' ').trim();
+  if (!s || isChordLine(s) || STANDALONE_CUE.test(s)) return '';
+  if (HEAD.test(s)) return '';
+  return /[\p{L}]/u.test(s) ? s : '';
+}
 
 /**
  * Reads ChordPro, chords above lyrics, or a mix.
@@ -117,9 +139,33 @@ export function parseChart(text) {
       continue;
     }
     const head = HEAD.exec(line);
-    if (head && !(head[1] && parseChord(head[1].trim()))) { open(cap((head[1] || head[2]).trim())); continue; }
+    if (head && !(head[1] && isChordLine(head[1].trim()))) {
+      const rawH = (head[1] || head[2]).trim();
+      const splitCue = /^(.+?)\s*[:–-]\s*(.+)$/.exec(rawH);
+      if (splitCue && HEAD.test(splitCue[1]) && (BAND_CUE_WORDS.test(splitCue[2]) || isChordLine(splitCue[2]))) {
+        open(cap(splitCue[1].trim()));
+        if (!isChordLine(splitCue[2])) push({ cue: 'all', text: cap(splitCue[2].trim().toLowerCase()) });
+        else push({ segs: splitCue[2].trim().split(/\s+/).filter(t => parseChord(cleanChordTok(t))).map(t => ({ chord: cleanChordTok(t), text: '' })) });
+      } else {
+        open(cap(rawH));
+      }
+      continue;
+    }
+    const headCue = HEAD_CUE.exec(line);
+    if (headCue && (BAND_CUE_WORDS.test(headCue[2]) || isChordLine(headCue[2]))) {
+      open(cap(headCue[1].trim()));
+      const right = headCue[2].trim();
+      if (isChordLine(right)) {
+        const chords = right.split(/\s+/).map(cleanChordTok).filter(t => parseChord(t));
+        if (chords.length) push({ segs: chords.map(c => ({ chord: c, text: '' })) });
+      } else {
+        push({ cue: 'all', text: cap(right.toLowerCase()) });
+      }
+      continue;
+    }
     const cue = CUE.exec(line);
     if (cue) { push({ cue: cue[1].toLowerCase().replace('keys', 'piano').replace(/^other$/, 'others'), text: cue[2] }); continue; }
+    if (STANDALONE_CUE.test(line)) { push({ cue: 'all', text: cap(line.trim().toLowerCase()) }); continue; }
     if (!line.trim()) { if (cur?.lines.length && cur.lines.at(-1).segs?.length) push({ segs: [] }); continue; }
     if (/\[[^\]]+\]/.test(line) && [...line.matchAll(/\[([^\]]+)\]/g)].some(m => parseChord(m[1].trim()))) {
       const segs = [];
@@ -134,9 +180,11 @@ export function parseChart(text) {
       continue;
     }
     if (isChordLine(line)) {
-      const chords = [...line.matchAll(/\S+/g)].map(m => ({ at: m.index, chord: m[0].replace(/^[[(|]+(?=[A-G])|(?<=\w)[\])|]+$/g, '') }));
+      const chords = [...line.matchAll(/\S+/g)]
+        .map(m => ({ at: m.index, chord: cleanChordTok(m[0]) }))
+        .filter(c => parseChord(c.chord));
       const next = lines[i + 1];
-      const lyric = next && next.trim() && !isChordLine(next) && !HEAD.test(next) && !CUE.test(next) && !/^\s*\{/.test(next) ? next : null;
+      const lyric = next && next.trim() && !isChordLine(next) && !HEAD.test(next) && !HEAD_CUE.test(next) && !STANDALONE_CUE.test(next) && !CUE.test(next) && !/^\s*\{/.test(next) ? next : null;
       if (lyric == null) { push({ segs: chords.map(c => ({ chord: c.chord, text: '' })) }); continue; }
       const segs = [];
       if (chords[0].at > 0 && lyric.slice(0, chords[0].at).trim()) segs.push({ chord: '', text: lyric.slice(0, chords[0].at) });

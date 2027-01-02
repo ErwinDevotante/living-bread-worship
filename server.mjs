@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { createReadStream } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { unlink } from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -130,7 +131,19 @@ const env = {
   FIREBASE_CONFIG: resolveFirebaseConfig(),
   ALLOWED_EMAILS: process.env.ALLOWED_EMAILS || '',
   DEV_NO_AUTH: process.env.DEV_NO_AUTH || '',
+  GPU_SPLITTER_URL: process.env.GPU_SPLITTER_URL || '',
+  YT_AUDIO_PROXY: process.env.YT_AUDIO_PROXY || '',
 };
+
+function findBinary(name) {
+  try {
+    return execFileSync('which', [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+const FFMPEG_BIN = findBinary('ffmpeg');
+const YTDLP_BIN = findBinary('yt-dlp');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -162,13 +175,20 @@ function applyCustomHeaders(pathname, res) {
   if (pathname.startsWith('/split/')) {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  } else if (pathname === '/splitter.js' || pathname === '/detector.js') {
+  } else if (pathname === '/splitter.js' || pathname === '/detector.js' || pathname.startsWith('/js/')) {
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    if (pathname.startsWith('/js/')) res.setHeader('Cache-Control', 'public, max-age=31536000');
   } else if (pathname.startsWith('/ort/')) {
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Cache-Control', 'public, max-age=31536000');
   } else if (pathname.startsWith('/listen/') || pathname.startsWith('/model/')) {
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Cache-Control', 'public, max-age=31536000');
+  } else {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   }
 }
 
@@ -299,6 +319,126 @@ async function handleBoothRelay(req, res, pathname) {
   return true;
 }
 
+async function resolveInnertubeAudioUrl(videoId) {
+  const clients = [
+    {
+      name: 'IOS',
+      ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X; en_US)',
+      ctx: { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.1.0.22B83', hl: 'en', gl: 'US' },
+    },
+    {
+      name: 'ANDROID',
+      ua: 'com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip',
+      ctx: { clientName: 'ANDROID', clientVersion: '19.09.37', androidSdkVersion: 30, hl: 'en', gl: 'US' },
+    },
+  ];
+  for (const c of clients) {
+    try {
+      const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua },
+        body: JSON.stringify({ videoId, context: { client: c.ctx }, contentCheckOk: true, racyCheckOk: true }),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const fmts = (j?.streamingData?.adaptiveFormats || [])
+        .filter(f => /^audio\//.test(f.mimeType || '') && f.url)
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      if (fmts[0]?.url) return { url: fmts[0].url, ua: c.ua };
+    } catch { /* try next client */ }
+  }
+  return null;
+}
+
+async function handleYouTubeAudio(req, res, url, pathname) {
+  if (pathname === '/api/yt-status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      search: true,
+      capture: Boolean(FFMPEG_BIN),
+      hasFfmpeg: Boolean(FFMPEG_BIN),
+      hasYtDlp: Boolean(YTDLP_BIN),
+      proxyConfigured: Boolean(env.YT_AUDIO_PROXY),
+      format: 'm4a',
+      bitrate: '128k',
+      mime: 'audio/mp4',
+      reason: FFMPEG_BIN ? '' : 'ffmpeg is not available on this host.',
+    }));
+    return true;
+  }
+  if (pathname !== '/api/yt-audio' || req.method !== 'GET') return false;
+
+  const id = (url.searchParams.get('id') || '').trim();
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end('{"error":"Invalid YouTube video ID."}');
+    return true;
+  }
+  if (!FFMPEG_BIN) {
+    res.writeHead(501, { 'Content-Type': 'application/json' });
+    res.end('{"error":"ffmpeg is required on the server to encode 128 kbps M4A audio."}');
+    return true;
+  }
+
+  const tmpOut = path.join(os.tmpdir(), `lbw-yt-${id}-${Date.now()}.m4a`);
+  try {
+    if (env.YT_AUDIO_PROXY) {
+      const up = await fetch(`${env.YT_AUDIO_PROXY.replace(/\/+$/, '')}?id=${id}`);
+      if (!up.ok) throw new Error('YT proxy failed with ' + up.status);
+      const buf = Buffer.from(await up.arrayBuffer());
+      res.writeHead(200, { 'Content-Type': up.headers.get('Content-Type') || 'audio/mp4', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+      res.end(buf);
+      return true;
+    }
+
+    if (YTDLP_BIN) {
+      await new Promise((ok, no) => {
+        const ytdlp = spawn(YTDLP_BIN, ['-f', 'bestaudio[ext=m4a]/bestaudio', '--no-playlist', '-o', '-', `https://www.youtube.com/watch?v=${id}`]);
+        const ff = spawn(FFMPEG_BIN, ['-y', '-hide_banner', '-loglevel', 'error', '-t', '900', '-i', 'pipe:0', '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '44100', '-movflags', '+faststart', '-f', 'ipod', tmpOut]);
+        let ffErr = '';
+        ff.stderr.on('data', d => { ffErr += d.toString(); });
+        ytdlp.stdout.pipe(ff.stdin);
+        ytdlp.on('error', no);
+        ff.on('error', no);
+        ff.on('close', code => (code === 0 ? ok() : no(new Error(ffErr || `ffmpeg exited ${code}`))));
+      });
+    } else {
+      const streamInfo = await resolveInnertubeAudioUrl(id);
+      if (!streamInfo?.url) {
+        res.writeHead(422, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'YouTube blocked direct server capture from this IP. Install yt-dlp on your host or upload an audio file instead.' }));
+        return true;
+      }
+      await new Promise((ok, no) => {
+        const ff = spawn(FFMPEG_BIN, ['-y', '-hide_banner', '-loglevel', 'error', '-user_agent', streamInfo.ua, '-t', '900', '-i', streamInfo.url, '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '44100', '-movflags', '+faststart', '-f', 'ipod', tmpOut]);
+        let ffErr = '';
+        ff.stderr.on('data', d => { ffErr += d.toString(); });
+        ff.on('error', no);
+        ff.on('close', code => (code === 0 ? ok() : no(new Error(ffErr || `ffmpeg exited ${code}`))));
+      });
+    }
+
+    const stat = statSync(tmpOut);
+    if (!stat.size) throw new Error('Captured audio file was empty.');
+    res.writeHead(200, {
+      'Content-Type': 'audio/mp4',
+      'Content-Length': stat.size,
+      'Content-Disposition': `attachment; filename="${id}.m4a"`,
+      'Cache-Control': 'no-store',
+    });
+    const stream = createReadStream(tmpOut);
+    stream.on('close', () => { unlink(tmpOut).catch(() => {}); });
+    stream.pipe(res);
+    return true;
+  } catch (err) {
+    await unlink(tmpOut).catch(() => {});
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: err?.message || 'Could not capture YouTube audio.' }));
+    return true;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const hostHeader = req.headers.host || `localhost:${PORT}`;
@@ -313,6 +453,11 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/booth-')) {
       const handled = await handleBoothRelay(req, res, pathname);
+      if (handled) return;
+    }
+
+    if (pathname === '/api/yt-status' || pathname === '/api/yt-audio') {
+      const handled = await handleYouTubeAudio(req, res, url, pathname);
       if (handled) return;
     }
 

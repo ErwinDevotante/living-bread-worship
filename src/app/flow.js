@@ -38,7 +38,10 @@ export function easyCapo(names, key) {
 /** Splits an arranged chart into screens of words for the projector. */
 export function slides(chart, most = 4) {
   return chart.sections.flatMap((s, si) => {
-    const lines = s.lines.map((l, li) => ({ li, text: l.cue ? '' : (l.segs || []).map(g => g.text).join('').replace(/\s+/g, ' ').trim() })).filter(l => /[\p{L}]/u.test(l.text)), out = [];
+    const lines = s.lines
+      .map((l, li) => ({ li, text: l.cue ? '' : M.cleanDisplayLyric((l.segs || []).map(g => g.text).join('')) }))
+      .filter(l => /[\p{L}]/u.test(l.text));
+    const out = [];
     // An uneven split leaves one lonely line, so share the lines out evenly.
     const n = Math.ceil(lines.length / most), per = Math.ceil(lines.length / (n || 1));
     for (let i = 0; i < lines.length; i += per) out.push({ s: si, name: s.name, from: lines[i].li, lines: lines.slice(i, i + per).map(l => l.text) });

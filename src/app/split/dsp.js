@@ -46,7 +46,7 @@ export function inverse(data, from, l, r) {
 /** Splits a stereo song piece by piece, fading each piece into the next.
  *  run(l, r) gives [{ l, r }] for one piece. Finished sound goes straight to onBlock(part, l, r) in order,
  *  so memory use stays flat however long the song is. */
-export async function separate({ L, R, parts, chunk = SEG, normalize = true, run, onBlock, onProgress = () => {} }) {
+export async function separate({ L, R, parts, chunk = SEG, overlap = 0.25, normalize = true, run, onBlock, onProgress = () => {} }) {
   const len = L.length;
   let mean = 0, std = 1;
   if (normalize) {
@@ -54,7 +54,8 @@ export async function separate({ L, R, parts, chunk = SEG, normalize = true, run
     for (let i = 0; i < len; i++) { const m = (L[i] + R[i]) / 2; mean += m; sq += m * m; }
     mean /= len; std = Math.sqrt(Math.max(sq / len - mean * mean, 0)) + 1e-8;
   }
-  const step = Math.floor(chunk * 0.75), total = Math.max(1, Math.ceil((len - (chunk - step)) / step));
+  const ov = Math.max(0.05, Math.min(0.5, Number(overlap) || 0.25));
+  const step = Math.max(1024, Math.floor(chunk * (1 - ov))), total = Math.max(1, Math.ceil(Math.max(1, len - (chunk - step)) / step));
   const keep = Array.from({ length: parts }, () => [new Float32Array(chunk), new Float32Array(chunk)]), weight = new Float32Array(chunk);
   for (let n = 0; n < total; n++) {
     const start = n * step, l = new Float32Array(chunk), r = new Float32Array(chunk), have = Math.min(chunk, len - start), pad = (chunk - have) >> 1;

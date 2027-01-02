@@ -4,7 +4,7 @@ import { click } from './audio/click.js';
 import { testChannel } from './audio/test-tone.js';
 import { prefs, setPref, toast, useTick } from './ui.jsx';
 
-export const cap = s => s[0].toUpperCase() + s.slice(1);
+export const cap = (s, twoStem = false) => (twoStem && s === 'other' ? 'Instrumental' : s[0].toUpperCase() + s.slice(1));
 export const saveMix = id => { engine.applyMix(); try { localStorage.setItem('livingbread:mix:' + id, JSON.stringify(engine.getMix())); } catch { /* storage full, the mix still works */ } };
 
 function Fader({ label, value, onInput, level, home = 1 }) {
@@ -16,8 +16,8 @@ function Fader({ label, value, onInput, level, home = 1 }) {
   }, [level]);
   return <div class="fader"><span class="scale" aria-hidden="true"><i /><i /><i /><i /><i /></span><input type="range" min="0" max="1.25" step="0.01" value={value} aria-label={label} title="Double-press to reset" onInput={e => onInput(+e.target.value)} onDblClick={() => onInput(home)} /><span class="meter" aria-hidden="true">{level && <i ref={m} />}</span></div>;
 }
-function Channel({ s, pan, onChange }) {
-  const set = p => { Object.assign(s.mix, p); onChange(); }, name = cap(s.name), level = useRef(() => engine.level(s)).current;
+function Channel({ s, pan, twoStem, onChange }) {
+  const set = p => { Object.assign(s.mix, p); onChange(); }, name = cap(s.name, twoStem), level = useRef(() => engine.level(s)).current;
   return <div class={`chan ${s.name}${s.mix.mute ? ' muted' : ''}`} role="group" aria-label={name}>
     <button aria-pressed={s.mix.mute} class="m" aria-label={`Mute ${s.name}`} onClick={() => set({ mute: !s.mix.mute })}>Mute</button>
     <button aria-pressed={s.mix.solo} class="s" aria-label={`Play only ${s.name}`} onClick={() => set({ solo: !s.mix.solo })}>Solo</button>
@@ -57,7 +57,7 @@ export function Mixer({ trackId, clicking, onClick }) {
       </select></label>
       <label class="inline-opt">Nudge {p.clickNudgeMs || 0}ms <input type="range" min="-100" max="100" step="5" value={p.clickNudgeMs || 0} onInput={e => { const v = +e.target.value; setPref({ clickNudgeMs: v }); click.set({ nudgeMs: v }); }} /></label>
     </div>
-    <div class="board">{engine.stems.map(s => <Channel key={trackId + s.name} s={s} pan={pan} onChange={change} />)}
+    <div class="board">{engine.stems.map(s => <Channel key={trackId + s.name} s={s} pan={pan} twoStem={engine.stems.length === 2} onChange={change} />)}
       <div class="chan click" role="group" aria-label="Click"><button class="m on" aria-pressed={clicking} onClick={onClick}>{clicking ? 'On' : 'Off'}</button><span /><Fader label="Click volume" value={p.clickVolume} home={0.6} onInput={v => setPref({ clickVolume: Math.min(1.25, v) })} />{pan && <span class="pan" />}<b>Click</b></div>
       <div class="chan master" role="group" aria-label="All"><button aria-pressed={pan} onClick={() => setPan(!pan)}>Pan</button><button onClick={() => { for (const s of engine.stems) Object.assign(s.mix, { gain: 1, pan: 0, mute: false, solo: false }); engine.master.gain.value = 1; setMaster(1); change(); }}>Reset</button><Fader label="Overall volume" value={master} onInput={v => { setMaster(v); engine.master.gain.value = v; }} />{pan && <span class="pan" />}<b>All</b></div></div>
   </div>;

@@ -1,12 +1,12 @@
-// Adding and editing songs: search, Google, paste, files.
+// Adding and editing songs: auto-scanning chord directories, YouTube search, paste, files.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as M from './music.js';
 import { db } from './store.js';
 import { fileToChart } from './import.js';
 import { cleanChart, fromCopied, readClipboard } from './paste.js';
 import { Chart } from './song.jsx';
-import { LANGS, addSong, createSong, day, log, putItems, today, useAppRole } from './data.js';
-import { buildChordSiteSearch, parseChordSites } from './qol-utils.js';
+import { LANGS, addSong, createSong, day, today, useAppRole } from './data.js';
+import { buildChordSiteSearch, getChordDirectories } from './qol-utils.js';
 import { canManageRecord, detectTopic, smartTitleCase } from './worship-utils.js';
 import { Art, Choice, Field, Icon, Loading, Modal, Tabs, api, attempt, confirmBox, go, needUser, panel, prefs, store, toast, useDoc, useHistory, useList, user } from './ui.jsx';
 
@@ -14,18 +14,10 @@ const DRAFT = 'livingbread:adding', FILES = '.pdf,.txt,.cho,.crd,.chopro,.chordp
 const blank = { title: '', artist: '', key: '', bpm: null, capo: 0, beats: 4, genre: '', duration: 0, artwork: '', youtube: '', chart: '' };
 const plain = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|[^a-z0-9]/g, '');
 const googled = d => `https://www.google.com/search?q=${encodeURIComponent(`${d.title} ${d.artist} chords`.replace(/\s+/g, ' ').trim())}`;
-const chordSites = q => {
+const chordSites = (q, p) => {
   const term = (q || '').trim();
   if (!term) return [];
-  const enc = encodeURIComponent(term);
-  return [
-    ['Ultimate Guitar', `https://www.ultimate-guitar.com/search.php?search_type=title&value=${enc}`],
-    ['WorshipChords', `https://www.google.com/search?q=${encodeURIComponent(`site:worshipchords.com ${term}`)}`],
-    ['Chordie', `https://www.chordie.com/?q=${enc}`],
-    ['PraiseCharts', `https://www.google.com/search?q=${encodeURIComponent(`site:praisecharts.com ${term} chords`)}`],
-    ['Google Chords', `https://www.google.com/search?q=${encodeURIComponent(`${term} chords lyrics`)}`],
-    ...parseChordSites(prefs.get().extraChordSites).map(d => buildChordSiteSearch(d, term)),
-  ];
+  return getChordDirectories(p).filter(d => d.enabled).map(d => buildChordSiteSearch(d.domain, term));
 };
 
 // What the add window starts with. It survives the phone closing the app while you're away on Google.
@@ -84,29 +76,94 @@ function Tempo({ value, onChange }) {
   return <div class="field"><span id="bpml">Tempo (BPM)</span><span class="row tight"><input aria-labelledby="bpml" type="number" inputMode="numeric" min="30" max="300" value={value || ''} onInput={e => onChange(e.target.value)} /><button type="button" onClick={tap}>Tap</button></span></div>;
 }
 
+function YouTubeFinder({ query, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [videos, setVideos] = useState([]);
+  const search = async () => {
+    const term = String(query || '').trim();
+    if (term.length < 2) return toast('Enter a song title first.', true);
+    setOpen(true);
+    setBusy(true);
+    try {
+      const r = await api('/yt-search?q=' + encodeURIComponent(term + ' worship'));
+      setVideos(r.videos || []);
+    } catch (e) {
+      toast(e, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div class="field">
+    <span id="ytl">YouTube link</span>
+    <span class="row tight">
+      <input aria-labelledby="ytl" inputMode="url" value={value || ''} onInput={e => onChange(e.target.value)} placeholder="https://youtu.be/..." />
+      <button type="button" onClick={search} disabled={busy}><Icon n="search" />{busy ? 'Finding…' : 'Detect YouTube'}</button>
+    </span>
+    {open && <div class="yt-pick">
+      {busy ? <Loading /> : !videos.length ? <p class="quiet">No matching YouTube videos found.</p> : (
+        <ul class="list">{videos.slice(0, 5).map(v => (
+          <li class="item" key={v.id}>
+            <span class="names"><b>{v.title}</b><span>{v.channel}{v.duration ? ` · ${v.duration}` : ''}</span></span>
+            <button type="button" class={M.youtubeId(value) === v.id ? 'main' : ''} onClick={() => { onChange(v.url); setOpen(false); toast('YouTube linked'); }}>{M.youtubeId(value) === v.id ? 'Selected' : 'Select'}</button>
+          </li>
+        ))}</ul>
+      )}
+    </div>}
+  </div>;
+}
+
 export function AddSong({ onClose }) {
-  const u = user.use(), appRole = useAppRole(), start = useRef(adding.get() || {}).current;
-  const [q, setQ] = useState(start.q || ''), [d, setD] = useState({ ...blank, ...start.d }), [step, setStep] = useState(start.step || 'find'), [into, setInto] = useState(start.setId || ''), [web, setWeb] = useState(null), [searching, setSearching] = useState(false), [busy, setBusy] = useState(false), [away, setAway] = useState(!!start.away), [left, setLeft] = useState(start.left || null), [show, setShow] = useState('look'), pick = useRef(), gone = useRef(false);
+  const u = user.use(), p = prefs.use(), appRole = useAppRole(), start = useRef(adding.get() || {}).current;
+  const [q, setQ] = useState(start.q || ''), [d, setD] = useState({ ...blank, ...start.d }), [step, setStep] = useState(start.step || 'find'), [into, setInto] = useState(start.setId || ''), [chordHits, setChordHits] = useState(null), [scanning, setScanning] = useState(false), [grabbingUrl, setGrabbingUrl] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(!!start.away), [left, setLeft] = useState(start.left || null), [show, setShow] = useState('look'), pick = useRef(), gone = useRef(false);
   const mine = useList('songs', { order: ['updatedAt', 'desc'], limit: 400 }), sets = useList('setlists', { limit: 300 });
   const can = (sets || []).filter(s => canManageRecord(s, u, appRole) && (s.id === into || !s.date || s.date >= today())).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')), target = sets?.find(s => s.id === into);
   const upd = x => setD(o => ({ ...o, ...x }));
   const same = q.trim().length > 1 ? (mine || []).filter(s => plain(s.title + s.artist).includes(plain(q)) || (plain(s.title) && plain(q).includes(plain(s.title)))).slice(0, 5) : [];
   const twin = step === 'check' && plain(d.title) && (mine || []).find(s => plain(s.title) === plain(d.title));
+  const enabledDomains = useMemo(() => getChordDirectories(p).filter(x => x.enabled).map(x => x.domain), [p.chordDirectories, p.extraChordSites]);
+
   useEffect(() => { if (gone.current) return; try { localStorage.setItem(DRAFT, JSON.stringify({ q, d, step, setId: into, left, away, at: Date.now() })); } catch { /* storage full */ } }, [q, d, step, into, left, away]);
   useEffect(() => {
-    setWeb(null); if (step !== 'find' || q.trim().length < 2) return setSearching(false);
-    let live = true; setSearching(true);
-    const t = setTimeout(() => api('/search?q=' + encodeURIComponent(q.trim())).then(r => live && setWeb(r.songs)).catch(() => live && setWeb([])).finally(() => live && setSearching(false)), 450);
+    setChordHits(null);
+    if (step !== 'find' || q.trim().length < 2 || !enabledDomains.length) { setScanning(false); return; }
+    let live = true; setScanning(true);
+    const t = setTimeout(() => {
+      api(`/chord-search?q=${encodeURIComponent(q.trim())}&domains=${encodeURIComponent(enabledDomains.join(','))}`)
+        .then(r => live && setChordHits(r.results || []))
+        .catch(() => live && setChordHits([]))
+        .finally(() => live && setScanning(false));
+    }, 450);
     return () => { live = false; clearTimeout(t); };
-  }, [q, step]);
+  }, [q, step, enabledDomains.join(',')]);
   useEffect(() => { if (start.text) { const x = fromCopied({ text: start.text }); use(x); } }, []);
+
   const done = () => { gone.current = true; localStorage.removeItem(DRAFT); adding.set(null); onClose(); };
   const close = async () => { if (step === 'find' || !(d.chart.trim() || d.title.trim()) || await confirmBox('Close without saving?', 'This song hasn\'t been saved yet.', 'Close')) done(); };
   const use = (x, name) => {
     if (!x.chart.trim()) return toast('There\'s nothing to paste yet. Copy the words and chords first.');
-    setD(o => ({ ...o, chart: x.chart, title: (x.title && o.title && o.title === q.trim() && plain(o.title).includes(plain(x.title)) ? x.title : o.title) || x.title || name || (step === 'find' ? q.trim() : ''), artist: o.artist || x.artist, key: x.key || o.key, capo: x.capo || o.capo, bpm: o.bpm || x.bpm }));
+    setD(o => ({ ...o, chart: x.chart, title: (x.title && o.title && o.title === q.trim() && plain(o.title).includes(plain(x.title)) ? x.title : o.title) || x.title || name || (step === 'find' ? q.trim() : ''), artist: o.artist || x.artist || '', key: x.key || o.key || '', capo: x.capo || o.capo || 0, bpm: o.bpm || x.bpm || null }));
     setLeft({ lines: x.dropped, raw: x.raw }); setAway(false); setShow('look'); setStep('check');
   };
+  const autoFill = attempt(async hit => {
+    setGrabbingUrl(hit.url);
+    try {
+      const r = await api('/chord-fetch?url=' + encodeURIComponent(hit.url));
+      const x = cleanChart(r.rawText || '');
+      if (!x.chart.trim()) throw new Error('No readable chords/lyrics found on that page. Try opening it or another site.');
+      use({
+        ...x,
+        raw: r.rawText || x.chart,
+        title: r.title || x.title || hit.title,
+        artist: r.artist || x.artist || hit.artist,
+        key: r.key || x.key,
+        capo: r.capo || x.capo,
+      }, hit.title);
+      toast(`Auto-filled chords from ${hit.source || hit.domain}`);
+    } finally {
+      setGrabbingUrl('');
+    }
+  });
   const paste = attempt(async () => use(fromCopied(await readClipboard())));
   const google = () => { const x = step === 'find' && !d.title ? { ...d, title: q.trim() } : d; setD(x); if (x.title) setStep('check'); setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: x, step: x.title ? 'check' : step, setId: into, away: true, at: Date.now() })); } catch { /* fine */ } window.open(googled(x), '_blank', 'noopener'); };
   const file = attempt(async f => { if (f) { const text = await fileToChart(f); use({ ...cleanChart(text), raw: text }, f.name.replace(/\.\w+$/, '')); } });
@@ -116,9 +173,11 @@ export function AddSong({ onClose }) {
     try {
       const rawTitle = d.title.trim() || 'Untitled';
       const title = smartTitleCase(rawTitle);
+      const rawArtist = (d.artist || '').trim();
+      const artist = rawArtist ? smartTitleCase(rawArtist) : '';
       const artUrl = /^https?:\/\//.test(d.artwork || '') ? d.artwork : '';
       const topic = detectTopic({ title, tags: d.tags || [], genre: d.genre || '', chart: d.chart || '' });
-      const song = { ...d, title, artist: d.artist.trim(), bpm: +d.bpm || null, capo: +d.capo || 0, beats: +d.beats || 4, artwork: artUrl, topic, public: true }, id = await createSong(song);
+      const song = { ...d, title, artist, youtube: M.youtubeId((d.youtube || '').trim()), bpm: +d.bpm || null, capo: +d.capo || 0, beats: +d.beats || 4, artwork: artUrl, topic, public: true }, id = await createSong(song);
       if (into) { await addSong(await db.get('setlists/' + into), { ...song, id }, null); }
       const msg = into ? `Added to ${target?.title || 'the setlist'}` : 'Song saved';
       if (title !== rawTitle) {
@@ -131,10 +190,10 @@ export function AddSong({ onClose }) {
   const picker = <input ref={pick} hidden type="file" accept={FILES} onChange={e => { const f = e.target.files[0]; e.target.value = ''; file(f); }} />;
   if (step === 'find') return <Modal title={target ? `Add to ${target.title}` : 'Add a song'} onClose={close} wide class="tall">
     <label class="searchbox"><Icon n="search" /><input autoFocus type="search" enterKeyHint="search" placeholder="Song title and artist" aria-label="Song title and artist" value={q} onInput={e => setQ(e.target.value)} /></label>
-    <div class="ways"><button class="main" onClick={google}><Icon n="search" /><span><b>Search chord sites</b><small>Find chords and copy</small></span></button><button class={away ? 'main glow' : ''} onClick={paste}><Icon n="copy" /><span><b>Paste chords</b><small>From any website</small></span></button><button onClick={() => pick.current.click()}><Icon n="file" /><span><b>Open a file</b><small>PDF or text</small></span></button><button onClick={() => { upd({ title: q.trim() }); setShow('text'); setStep('check'); }}><Icon n="edit" /><span><b>Type it myself</b><small>Start empty</small></span></button></div>{picker}
-    {q.trim().length > 1 && <div class="chips chord-sites" role="group" aria-label="Search chord websites">{chordSites(q).map(([label, url]) => <a key={label} class="btn" href={url} target="_blank" rel="noopener noreferrer" onClick={() => { setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: { ...d, title: d.title || q.trim() }, step: 'check', setId: into, away: true, at: Date.now() })); } catch {} }}><Icon n="search" />{label}</a>)}</div>}
+    <div class="ways"><button class="main" onClick={google}><Icon n="search" /><span><b>Search Google</b><small>Open chord results</small></span></button><button class={away ? 'main glow' : ''} onClick={paste}><Icon n="copy" /><span><b>Paste chords</b><small>From any website</small></span></button><button onClick={() => pick.current.click()}><Icon n="file" /><span><b>Open a file</b><small>PDF or text</small></span></button><button onClick={() => { upd({ title: q.trim() }); setShow('text'); setStep('check'); }}><Icon n="edit" /><span><b>Type it myself</b><small>Start empty</small></span></button></div>{picker}
+    {q.trim().length > 1 && <div class="chips chord-sites" role="group" aria-label="Open chord directories">{chordSites(q, p).map(([label, url]) => <a key={label} class="btn" href={url} target="_blank" rel="noopener noreferrer" onClick={() => { setAway(true); try { localStorage.setItem(DRAFT, JSON.stringify({ q, d: { ...d, title: d.title || q.trim() }, step: 'check', setId: into, away: true, at: Date.now() })); } catch {} }}><Icon n="search" />{label}</a>)}</div>}
     {same.length > 0 && <section class="col"><h3>Already in the church library</h3><ul class="list">{same.map(s => <li class="item" key={s.id}><Art src={s.artwork} title={s.title} song={s} /><span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown artist'}</span></span><button onClick={() => existing(s)}>{into ? 'Add' : 'Open'}</button></li>)}</ul></section>}
-    {searching ? <Loading /> : web?.length ? <section class="col"><h3>Songs online</h3><p class="quiet">Choosing one fills in the title, artist and picture. You add the chords next.</p><ul class="list">{web.map((w, i) => <li key={i}><button class="item hitbtn" onClick={() => { upd({ title: w.title, artist: w.artist || '', genre: w.genre || '', duration: w.duration || 0, artwork: w.artwork || '' }); setStep('check'); }}><Art src={w.artwork} title={w.title} /><span class="names"><b>{w.title}</b><span>{w.artist}</span></span>{w.duration > 0 && <span class="facts">{M.clock(w.duration)}</span>}<Icon n="next" /></button></li>)}</ul></section> : web && <p class="quiet">No match in the song catalogue. Try Google, or type it yourself.</p>}
+    {scanning ? <section class="col"><h3>Scanning chord directories…</h3><Loading /></section> : chordHits?.length ? <section class="col"><h3>Auto-detected chords</h3><p class="quiet">Tap Auto-fill to copy words and chords automatically into the editor.</p><ul class="list">{chordHits.map(hit => <li class="item" key={hit.url}><span class="names"><b>{hit.title}</b><span>{[hit.source || hit.domain, hit.artist, hit.rating && `★ ${hit.rating}`].filter(Boolean).join(' · ')}</span></span><a class="btn" href={hit.url} target="_blank" rel="noopener noreferrer" title="Open site">View</a><button class="main" disabled={grabbingUrl === hit.url} onClick={() => autoFill(hit)}>{grabbingUrl === hit.url ? 'Copying…' : 'Auto-fill'}</button></li>)}</ul></section> : chordHits && <p class="quiet">No auto-captured chord pages matched "{q.trim()}". Use the directory buttons above to open and copy, or edit directories in Preferences.</p>}
   </Modal>;
   return <Modal title="New song" onClose={close} wide class="tall">
     <button class="plain" onClick={() => setStep('find')}><Icon n="back" />Search again</button>
@@ -147,6 +206,7 @@ export function AddSong({ onClose }) {
         {show === 'look' ? <div class="look short"><Look text={d.chart} songKey={d.key} /></div> : <div class="col write"><ChartBox value={d.chart} onChange={chart => upd({ chart })} onDetails={x => upd({ title: d.title || x.title, artist: d.artist || x.artist, key: d.key || x.key, capo: d.capo || x.capo, bpm: d.bpm || x.bpm })} /></div>}</>}
     {picker}
     <div class="grid3"><Field label="Key"><KeySelect value={d.key} chart={d.chart} onChange={key => upd({ key })} /></Field><Tempo value={d.bpm} onChange={bpm => upd({ bpm })} /><Field label="Capo"><select value={d.capo || 0} onChange={e => upd({ capo: +e.target.value })}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i || 'None'}</option>)}</select></Field></div>
+    <YouTubeFinder query={`${d.title} ${d.artist}`} value={d.youtube} onChange={youtube => upd({ youtube })} />
     {can.length > 0 && <Field label="Add to a setlist"><select value={into} onChange={e => setInto(e.target.value)}><option value="">Not now</option>{can.map(s => <option value={s.id}>{s.title}, {day(s.date)}</option>)}</select></Field>}
     <footer><button disabled={busy} onClick={() => save(true)}>Save and add another</button><button class="main" disabled={busy} onClick={() => save()}>Save song</button></footer>
   </Modal>;
@@ -169,7 +229,8 @@ export function SongEdit({ song }) {
 }
 const fields = d => {
   const raw = (d.title || '').trim() || 'Untitled';
-  return { title: smartTitleCase(raw), artist: (d.artist || '').trim(), key: d.key || '', bpm: +d.bpm || null, beats: +d.beats || 4, capo: +d.capo || 0, chart: d.chart || '', youtube: M.youtubeId((d.youtube || '').trim()) };
+  const rawArtist = (d.artist || '').trim();
+  return { title: smartTitleCase(raw), artist: rawArtist ? smartTitleCase(rawArtist) : '', key: d.key || '', bpm: +d.bpm || null, beats: +d.beats || 4, capo: +d.capo || 0, chart: d.chart || '', youtube: M.youtubeId((d.youtube || '').trim()) };
 };
 // Edits the copy in a setlist, and the library song too when allowed.
 export function EditItem({ set, item, onClose }) {
@@ -209,7 +270,8 @@ function Editor({ song, item, draft, title, onSave, onClose, extra }) {
       <div class="grid3"><Field label="Key"><KeySelect value={d.key} chart={d.chart} onChange={key => upd({ key })} /></Field><Tempo value={d.bpm} onChange={bpm => upd({ bpm })} /><Field label="Beats per bar"><select value={d.beats} onChange={set('beats')}>{[2, 3, 4, 5, 6, 7].map(n => <option>{n}</option>)}</select></Field>
         <Field label="Capo"><select value={d.capo || 0} onChange={set('capo')}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i || 'None'}</option>)}</select></Field>{!item && <><Field label="Genre"><input value={d.genre} onInput={set('genre')} /></Field><Field label="Language" hint="Helps match the singing to the words."><select value={d.language} onChange={set('language')}><option value="">Not set</option>{LANGS.map(l => <option>{l}</option>)}</select></Field></>}</div>
       {!item && <Field label="Tags" hint="Separate tags with commas."><input value={d.tags} onInput={set('tags')} placeholder="opener, communion, acoustic" /></Field>}
-      <div class="field"><span id="ytl">YouTube link</span><span class="row tight"><input aria-labelledby="ytl" inputMode="url" value={d.youtube} onInput={set('youtube')} placeholder="https://youtu.be/..." /><a class="btn" target="_blank" rel="noopener" href={`https://www.youtube.com/results?search_query=${encodeURIComponent(d.title + ' ' + d.artist)}`}>Find</a></span></div></div>
+      <YouTubeFinder query={`${d.title} ${d.artist}`} value={d.youtube} onChange={youtube => upd({ youtube })} />
+    </div>
       : <div class={'editor ' + tab}><div class="col write"><ChartBox value={d.chart || ''} onChange={chart => upd({ chart })} onDetails={more} tools={<><a class="btn" target="_blank" rel="noopener" href={googled(d)}><Icon n="search" />Google</a><button type="button" onClick={() => pdf.current.click()}><Icon n="file" />File</button></>} /><input ref={pdf} hidden type="file" accept={FILES} onChange={e => { importFile(e.target.files[0]); e.target.value = ''; }} /></div>
         <div class="col look" aria-label="Preview"><Look text={d.chart || ''} songKey={d.key} /></div></div>}
     <footer>{extra}<button type="button" onClick={close}>Cancel</button><button class="main" disabled={busy}>Save</button></footer></form></Modal>;

@@ -1,15 +1,30 @@
-# The split page runs isolated from other sites, which lets it use every processor core.
+# The split page runs isolated from other sites, which lets it use multi-threaded WASM & WebGPU.
 /split/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
 /splitter.js
   Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
 /detector.js
   Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+/stretch.mjs
+  Cross-Origin-Resource-Policy: same-origin
+/js/*
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=31536000
+/fonts/*
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=31536000
 /ort/*
   Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000
 /listen/*
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000
 /model/*
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000

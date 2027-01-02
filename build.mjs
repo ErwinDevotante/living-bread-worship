@@ -9,6 +9,8 @@ import { pipeline } from 'node:stream/promises';
 // Browsers never fetch them from other websites, which is what caused "Failed to fetch".
 const HF = 'https://huggingface.co/';
 const MODELS = [
+  { id: 'uvr2', kind: 'mdx', nFft: 7680, hop: 1024, dimF: 3072, dimT: 256, chunk: 261120, parts: ['vocals', 'other'], min: 5e7, url: HF + 'seanghay/uvr_models/resolve/main/Kim_Vocal_2.onnx' },
+  { id: 'uvr_lite', light: true, phoneSafe: true, kind: 'mdx', nFft: 6144, hop: 1024, dimF: 2048, dimT: 256, chunk: 261120, parts: ['vocals', 'other'], min: 2e7, url: HF + 'seanghay/uvr_models/resolve/main/UVR_MDXNET_1_9703.onnx' },
   { id: 'best', gpu: true, kind: 'roformer', chunk: Number(process.env.TEST_CHUNK) || 176400, parts: ['bass', 'drums', 'other', 'vocals', 'guitar', 'piano'], min: 3e8, url: HF + 'elicwhite/bs-roformer-sw-6stem-onnx/resolve/a744f80957374e1735ad70fa122670b7961da8cc/bs_roformer_sw_6stem_fp16.onnx' },
   { id: 'six', kind: 'demucs', chunk: 343980, parts: ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'], min: 1e8, url: HF + 'kramp/htdemucs-6s-webgpu-onnx/resolve/0c850a01007f48d94900b21b49a0d0ae1a17239f/htdemucs_6s.onnx' },
   { id: 'four', kind: 'demucs', chunk: 343980, parts: ['drums', 'bass', 'other', 'vocals'], min: 1e8, npm: ['demucs@1.0.0', 'package/htdemucs.onnx'] },
@@ -67,7 +69,7 @@ for (const { id, url, npm, min, ...m } of MODELS) {
   if (npm) { await fromNpm(npm[0], `.model/${id}`); if (existsSync(`.model/${id}/${npm[1]}`)) file = `.model/${id}/${npm[1]}`; } else await get(url, file, min);
   if (!existsSync(file)) { console.warn(`Skipping "${id}". The app will offer the other models.`); continue; }
   const p = await pieces(file, 'model', id);
-  await writeFile(`dist/model/${id}.json`, JSON.stringify({ ...m, ...p })); ready.push({ id, size: p.size, gpu: !!m.gpu, parts: m.parts.length });
+  await writeFile(`dist/model/${id}.json`, JSON.stringify({ ...m, ...p })); ready.push({ id, size: p.size, gpu: !!m.gpu, light: !!m.light, phoneSafe: !!m.phoneSafe, kind: m.kind, parts: m.parts.length });
 }
 if (!ready.length) throw new Error('No splitting model could be downloaded. Check the connection and build again.');
 await writeFile('dist/model/list.json', JSON.stringify(ready));

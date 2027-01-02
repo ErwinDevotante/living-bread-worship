@@ -115,3 +115,15 @@ test('formatCountdown and makeBroadcastState return predictable values', () => {
   assert.equal(b.seq, 2);
   assert.equal(b.mode, 'normal');
 });
+
+test('chunkSectionLines strips parenthetical chord progressions, slash chords, and stage cues', async () => {
+  const { songSlidesFromChart } = await import('../src/app/booth-utils.js');
+  const { slides } = songSlidesFromChart({
+    title: 'Papuri Kay Yahweh',
+    chart: `[Verse 1]\n( A - Asus - A )\nMay bagong awit ng pagpupuri (Sa'yo)\nE/G#m\nBRIDGE: BASS ONLY\nYahweh, Yahweh`,
+  }, 4);
+  const allText = slides.flatMap(s => s.lines).join('\n');
+  assert.match(allText, /May bagong awit ng pagpupuri/);
+  assert.match(allText, /Yahweh, Yahweh/);
+  assert.ok(!/Asus|E\/G#m|BASS ONLY/i.test(allText), `Expected chords/cues stripped, got:\n${allText}`);
+});

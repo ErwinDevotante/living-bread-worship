@@ -37,10 +37,12 @@ export async function ensureMainTeam(u) {
     }).catch(() => {});
     return db.get(`teams/${TEAM_ID}`).catch(() => null);
   }
-  if (!existing.memberIds?.includes(u.uid)) {
+  const myName = u.name || 'Team Member';
+  const curMember = existing.members?.[u.uid];
+  if (!existing.memberIds?.includes(u.uid) || !curMember || (u.name && curMember.name !== u.name)) {
     await db.update(`teams/${TEAM_ID}`, {
       memberIds: union(u.uid),
-      ['members.' + u.uid]: { name: u.name || 'Team Member', role: 'member' },
+      ['members.' + u.uid]: { name: curMember?.name && !u.name ? curMember.name : myName, role: curMember?.role || 'member' },
       updatedAt: now,
     }).catch(() => {});
   }
@@ -68,12 +70,13 @@ export async function createSong(data) {
   const u = user.get(), now = Date.now();
   const rawTitle = String(data.title || '').trim() || 'Untitled';
   const title = data.keepTitleCase ? rawTitle : smartTitleCase(rawTitle);
+  const rawArtist = String(data.artist || '').trim();
+  const artist = data.keepTitleCase ? rawArtist : (rawArtist ? smartTitleCase(rawArtist) : '');
   const topic = data.topic || detectTopic({ ...data, title });
   const { keepTitleCase: _, ...rest } = data;
   return db.add('songs', {
     ownerId: u.uid,
     ownerName: u.name,
-    artist: '',
     key: '',
     bpm: null,
     beats: 4,
@@ -92,6 +95,7 @@ export async function createSong(data) {
     updatedAt: now,
     ...rest,
     title,
+    artist,
     topic,
   });
 }

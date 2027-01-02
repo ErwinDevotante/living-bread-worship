@@ -5,6 +5,14 @@ Versioning follows clean sequential SemVer with no jumps:
 - Minor (`1.X.0`): major feature releases
 - Patch (`1.X.Y`): fixes, renames, audits, and small polish
 
+## [2.0.0] - 2027-01-02
+### Added & Overhauled
+- **UVR-Speed Stem Splitter**: Added fast 2-stem MDX-Net AI (`uvr2`), mobile-safe quantized 2-stem AI (`uvr_lite`) with automatic Phone Lite fallback, Speed vs Quality chunk overlap selector, optional/deferred AI lyric sync, and optional Cloud GPU proxy (`/api/split-cloud`).
+- **Organic Sanctuary Drone Pads & Live Song View**: Upgraded pad synthesis with multi-LFO drift, stereo chorus, and smooth S-curve crossfades/swells; restricted Pads & Mixer controls to Leaders & Super Admins; unified toggleable Stage + Team Cues; and added bidirectional Stage ↔ Tech Booth silent whispers.
+- **Tech Booth & Projector Overhaul**: Unified `/booth` and `/remote` under the church color theme; rebuilt Tech Booth into a 100dvh 3-column workspace; fixed `.lbw-slide-card` overlap bug; added dynamic `--fit-px` projector text sizing; improved chord/cue stripping; and strictly isolated whispers away from `/show` and `/obs` for HDMI splitter safety.
+- **Team, Setlists & Smart Titles**: Fixed Firestore `teams/main` self-enrollment for all registered members; removed Get started onboarding clutter; reordered primary Setlist shortcuts; removed `Show projector screen`, `Make a copy`, and triple-dot duplicates; fixed chart booklet & chat exports; and applied Smart Title Case to artists too.
+- **Chord Scraper, YouTube Audio Capture & Detailed Duplicates**: Replaced music platform search with live **Chord Directories** auto-search + 1-click chart auto-fill (editable in Preferences); added YouTube search + **128 kbps M4A** (`audio/mp4`) track capture; and added detailed completeness scoring + **Recommended to keep** on duplicate songs and setlists.
+
 ## [1.9.0] - 2027-01-01
 ### Added & Fixed
 - Added dedicated **Tech Booth** console (`/booth`), zero-UI fullscreen **Projector** (`/show`), transparent **OBS lower-third** overlay (`/obs`), and PIN-protected **Phone QR remote** (`/remote`) with offline-first local sync and SSE/Firestore live cues.

@@ -12,7 +12,10 @@ import { arrange, easyCapo, fitTrack } from './flow.js';
 import { PAD_PRESETS, pad } from './audio/pad.js';
 import { SongNotesBox, VoiceMemoBox } from './qol.jsx';
 import { chordFunction, vocalComfortBadge } from './qol-utils.js';
-import { subscribeBoothChannel, subscribeLocalRelay } from './booth-sync.js';
+import { useAppRole } from './data.js';
+import { isLeaderOrAdmin } from './worship-utils.js';
+import { STAGE_CUES, STAGE_WHISPER_PRESETS } from './booth-utils.js';
+import { sendBoothWhisper, subscribeBoothChannel, subscribeLocalRelay } from './booth-sync.js';
 
 const tape = name => /chorus|refrain|hook/i.test(name) ? 'pink' : /pre/i.test(name) ? 'orange' : /verse/i.test(name) ? 'blue' : /bridge/i.test(name) ? 'green' : 'violet';
 
@@ -150,13 +153,15 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const [key, setKey] = useState(baseKey), [capo, setCapoState] = useState(() => { const saved = localStorage.getItem(capoKey); return saved != null ? +saved : (+song.capo || 0); });
   const setCapo = v => { setCapoState(v); try { localStorage.setItem(capoKey, String(v)); } catch {} };
   const [touchLock, setTouchLock] = useState(false), [abLoop, setAbLoop] = useState({ a: null, b: null });
+  const appRole = useAppRole();
+  const canControlAudio = isLeaderOrAdmin(appRole);
   const ready = !!track?.stems && Object.keys(track.stems).length > 0;
   const [mode, setMode] = useState(ready ? 'track' : song.youtube ? 'video' : 'scroll');
-  const [tab, setTab] = useState('mixer'), [sheet, setSheet] = useState(false), [open, setOpen] = useState(null); // open: 'view' or 'timing'
+  const [tab, setTab] = useState(() => (canControlAudio ? 'mixer' : 'lyrics')), [sheet, setSheet] = useState(false), [open, setOpen] = useState(null); // open: 'view', 'timing', or 'whisper'
   const [loading, setLoading] = useState(null), [section, setSection] = useState(0), [line, setLine] = useState(null), [chord, setChord] = useState(null), [sounding, setSounding] = useState(null);
   const [scrolling, setScrolling] = useState(false), [speed, setSpeed] = useState(1), [looping, setLooping] = useState(false), [climb, setClimb] = useState(false), [clicking, setClicking] = useState(click.on), [counting, setCounting] = useState(false);
   const [hearing, setHearing] = useState(null), [rate, setRate] = useState(1), [tuning, setTuning] = useState(0);
-  const u = user.use(), noteId = song.songId || song.id, mine = useDoc(u && noteId ? `users/${u.uid}/notes/${noteId}` : null), [writing, setWriting] = useState(null), score = useRef();
+  const u = user.use(), noteId = song.songId || song.id, mine = useDoc(u && noteId ? `users/${u.uid}/notes/${noteId}` : null), [writing, setWriting] = useState(null), [whisperText, setWhisperText] = useState(''), score = useRef();
   const strumming = useRef(null), loopAt = useRef(null), starting = useRef(null), ear = useRef(null), touched = useRef(0), wide = useMedia('(min-width: 1061px)');
   const shift = M.semitonesBetween(baseKey, key);
   const bpm = track?.bpm || +song.bpm || +chart.meta.tempo || 100, beats = +song.beats || 4;
@@ -166,6 +171,7 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   const cues = track?.cues || [], playing = mode === 'track' ? loaded && engine.playing : scrolling;
 
   useEffect(() => { setKey(baseKey); setCapo(+song.capo || 0); }, [song.id, baseKey, song.capo]);
+  useEffect(() => { if (!canControlAudio && tab === 'mixer') setTab('lyrics'); }, [canControlAudio, tab]);
   useEffect(() => { setSection(0); setLine(null); setLooping(false); setScrolling(false); return () => { engine.unload(); click.stop(); clearTimeout(starting.current); starting.current = null; strumming.current?.stop(); ear.current?.abort(); }; }, [song.id, track?.id]);
   useEffect(() => { click.set({ bpm: mode === 'track' ? bpm : bpm * speed, beats, volume: p.clickVolume, style: p.clickStyle || 'sine', nudgeMs: p.clickNudgeMs || 0, pan: p.split ? -1 : 0, ...(open === 'timing' ? {} : { offset: track?.offset || 0, grid: mode === 'track' ? track?.beats || null : null, one: track?.one || 0 }) }); if (engine.outPan) engine.outPan.pan.value = p.split ? 1 : 0; }, [mode, bpm, speed, beats, p.clickVolume, p.clickStyle, p.clickNudgeMs, p.split, open, track?.offset, track?.beats, track?.one]);
   useEffect(() => { const f = () => setClicking(click.on); click.listeners.add(f); return () => click.listeners.delete(f); }, []);
@@ -333,10 +339,14 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
   useEffect(() => {
     if (!setId) return;
     const offChan = subscribeBoothChannel(setId, msg => {
-      if (msg?.type === 'whisper') handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
+      if (msg?.type === 'whisper' && msg.direction !== 'to-booth') {
+        handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
+      }
     });
     const offRelay = subscribeLocalRelay(setId, msg => {
-      if (msg?.type === 'whisper') handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
+      if (msg?.type === 'whisper' && msg.direction !== 'to-booth') {
+        handleWhisper(msg.whisper ?? msg.value, msg.whisperStamp ?? msg.stamp, msg.whisperFrom ?? msg.from);
+      }
     });
     return () => { offChan(); offRelay(); };
   }, [setId]);
@@ -372,20 +382,28 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
     } catch { /* older browsers */ }
   }, [song?.title, song?.artist, key, mode, loaded, playing]);
   const sounds = [...new Set(M.chartChords(chart).map(c => M.transposeChord(c.chord, shift, key)))], tip = open === 'view' && easyCapo(sounds, key);
-  const names = [...new Set(M.chartChords(chart).map(c => { const t = M.transposeChord(c.chord, shift, key); return capo ? M.transposeChord(t, -capo, M.transposeKey(key, -capo)) : t; }))];
+  const showCues = p.showTeamCues !== false;
+  const sendToBooth = txt => {
+    if (!setId || !String(txt || '').trim()) return;
+    const clean = String(txt).trim();
+    sendBoothWhisper(setId, clean, { from: u?.name || 'Member', instrument: p.instrument !== 'all' ? cap(p.instrument) : '' });
+    setWhisperText('');
+    setOpen(null);
+    toast('Sent quietly to Tech Booth');
+  };
   const keys = M.isMinor(baseKey) ? M.MINOR_KEYS : M.KEYS, edit = menu.find(m => m[0] === 'edit');
   const deep = mode === 'track' && ready && <>
     <div class="row knobs"><div class="step"><span>Speed</span><div><button aria-label="Slower" onClick={() => setRate(r => Math.max(0.5, +(r - 0.05).toFixed(2)))}>-</button><button class="val" aria-label="Back to full speed" onClick={() => setRate(1)}>{Math.round(rate * 100)}%</button><button aria-label="Faster" onClick={() => setRate(r => Math.min(1.5, +(r + 0.05).toFixed(2)))}>+</button></div></div>
       <div class="step"><span>Pitch</span><div><button aria-label="Lower pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, -1)) : setTuning(t => Math.max(-12, t - 1)))}>-</button><output>{semis > 0 ? '+' + semis : semis}</output><button aria-label="Raise pitch" onClick={() => (p.linkKey ? setKey(M.transposeKey(key, 1)) : setTuning(t => Math.min(12, t + 1)))}>+</button></div></div>
       <label class="check"><input type="checkbox" checked={p.linkKey} onChange={e => { setTuning(semis); setPref({ linkKey: e.target.checked }); }} />Match the song's key</label>{p.showPractice && loaded && <button aria-pressed={climb} onClick={toggleClimb}><Icon n="bolt" />{climb ? 'Getting faster each time' : 'Build up speed'}</button>}</div>
-    <Tabs label="Track player" value={tab} onChange={setTab} items={[['mixer', 'Mixer'], ['lyrics', 'Lyrics'], ['camera', 'Camera']]} />
-    {tab === 'mixer' && (loaded ? <Mixer trackId={track.id} clicking={clicking} onClick={toggleClick} /> : <button onClick={attempt(load)} disabled={loading != null}>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : 'Open the mixer'}</button>)}
+    <Tabs label="Track player" value={tab} onChange={setTab} items={[['mixer', 'Mixer', !canControlAudio], ['lyrics', 'Lyrics'], ['camera', 'Camera']]} />
+    {canControlAudio && tab === 'mixer' && (loaded ? <Mixer trackId={track.id} clicking={clicking} onClick={toggleClick} /> : <button onClick={attempt(load)} disabled={loading != null}>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : 'Open the mixer'}</button>)}
     {tab === 'lyrics' && <><p>Chords are hidden, so singers see only the words.</p><label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label></>}
     {tab === 'camera' && <Camera title={song.title} beforeStart={load} start={() => { engine.seek(0); engine.play(); }} stop={() => engine.pause()} />}
     {canEdit && <div class="row"><button disabled={loading != null || !onTrack} onClick={attempt(async () => { if (await load()) { engine.pause(); setSheet(false); setOpen('timing'); } })}><Icon n="clock" />Timing</button>{onSplit && <button onClick={onSplit}>Replace track</button>}</div>}</>;
   const seek = t => { touched.current = 0; engine.seek(t); }, restart = () => { engine.seek(0); setSection(0); if (!sheet) scrollTo(0, 0); };
   const applyPreset = id => { const pr = PAD_PRESETS[id]; if (!pr) return; setPref({ padPreset: id, padWarmth: pr.warmth, padWeight: pr.weight, padShimmer: pr.shimmer, padAmbience: pr.ambience, padMotion: pr.motion, padMode: pr.mode, padFade: pr.fade }); };
-  const padRow = <div class="padwrap">
+  const padRow = canControlAudio ? <div class="padwrap">
     <div class="clickrow padrow">
       <button aria-pressed={pads.on} onClick={() => (pads.on ? pad.stop() : pad.play(M.keyRoot(key)))}><Icon n="pad" />Pad in {key}</button>
       <label><span>Pad volume</span><input type="range" min="0" max="1" step="0.01" aria-label="Pad volume" value={p.padVolume} onInput={e => setPref({ padVolume: +e.target.value })} /></label>
@@ -403,11 +421,11 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
         ))}
       </div>
       <div class="padsliders">
-        <label><span>Warmth</span><input type="range" min="0" max="1" step="0.01" value={p.padWarmth ?? 0.42} onInput={e => setPref({ padWarmth: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Warmth</span><input type="range" min="0" max="1" step="0.01" value={p.padWarmth ?? 0.44} onInput={e => setPref({ padWarmth: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Weight</span><input type="range" min="0" max="1" step="0.01" value={p.padWeight ?? 0.68} onInput={e => setPref({ padWeight: +e.target.value, padPreset: 'custom' })} /></label>
-        <label><span>Shimmer</span><input type="range" min="0" max="1" step="0.01" value={p.padShimmer ?? 0.25} onInput={e => setPref({ padShimmer: +e.target.value, padPreset: 'custom' })} /></label>
-        <label><span>Ambience</span><input type="range" min="0" max="1" step="0.01" value={p.padAmbience ?? 0.62} onInput={e => setPref({ padAmbience: +e.target.value, padPreset: 'custom' })} /></label>
-        <label><span>Motion</span><input type="range" min="0" max="1" step="0.01" value={p.padMotion ?? 0.35} onInput={e => setPref({ padMotion: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Shimmer</span><input type="range" min="0" max="1" step="0.01" value={p.padShimmer ?? 0.28} onInput={e => setPref({ padShimmer: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Ambience</span><input type="range" min="0" max="1" step="0.01" value={p.padAmbience ?? 0.66} onInput={e => setPref({ padAmbience: +e.target.value, padPreset: 'custom' })} /></label>
+        <label><span>Motion</span><input type="range" min="0" max="1" step="0.01" value={p.padMotion ?? 0.38} onInput={e => setPref({ padMotion: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Fade <output>{(p.padFade ?? 3).toFixed(1)}s</output></span><input type="range" min="1" max="6" step="0.5" value={p.padFade ?? 3} onInput={e => setPref({ padFade: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Low-cut <output>{Math.round(p.padHpf ?? 75)}Hz</output></span><input type="range" min="45" max="180" step="5" value={p.padHpf ?? 75} onInput={e => setPref({ padHpf: +e.target.value, padPreset: 'custom' })} /></label>
         <label><span>Rain / Air <output>{Math.round((p.padAir ?? 0) * 100)}%</output></span><input type="range" min="0" max="1" step="0.01" value={p.padAir ?? 0} onInput={e => setPref({ padAir: +e.target.value, padPreset: 'custom' })} /></label>
@@ -418,14 +436,8 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
           <button key={deg} type="button" onClick={() => pad.swellChord(ints, M.keyRoot(key))}>{deg}</button>
         ))}
       </div>
-      <div class="stagecues" role="group" aria-label="Stage cues">
-        <span class="quiet">Cue:</span>
-        {['Chorus', 'Bridge', 'Tag', 'Soft', 'Build', 'Break', 'Repeat', 'Free'].map(c => (
-          <button key={c} type="button" onClick={() => flashCue(c)}>{c}</button>
-        ))}
-      </div>
     </div>}
-  </div>;
+  </div> : null;
   const videoBox = <div class="videobox">{song.youtube ? <iframe title={`${song.title} on YouTube`} src={`https://www.youtube-nocookie.com/embed/${song.youtube}?rel=0`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /> : <p>No video linked.{canEdit && ' Choose Edit in the menu to add one.'}</p>}</div>;
   const player = <><Choice label="Play along with" value={mode} onChange={m => { change(m); if (m === 'video') setSheet(false); }} items={[['track', 'Track'], ['scroll', 'Auto-scroll'], ['video', 'YouTube']]} />
     {mode === 'track' && !ready && <div class="offer">{onSplit ? <><p>Add the recording, and practice with any part turned down. It's free.</p><button class="main" onClick={onSplit}>Add a backing track</button></> : <p>There's no backing track. The person who added this song can add one.</p>}</div>}
@@ -441,18 +453,34 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       <div class="transport"><button aria-pressed={looping} aria-label="Loop this section" onClick={toggleLoop}><Icon n="loop" /><span>Loop</span></button><IconBtn n="start" label="Back to the start" onClick={restart} /><button class="play" onClick={() => { if (sheet && mode === 'scroll') setSheet(false); toggle(); }} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button><button aria-pressed={clicking} aria-label="Click" onClick={toggleClick}><Icon n="click" /><span>Click</span></button></div>
       <div class="clickrow"><BeatLights beats={beats} /><label><span>Click volume</span><input type="range" min="0" max="1.25" step="0.01" value={p.clickVolume} onInput={e => setPref({ clickVolume: +e.target.value })} /></label><span class="bpm">{Math.round(bpm * (mode === 'track' ? rate : speed))} BPM</span></div>
     </>}{padRow}</>;
-  return <article class="song">{whisper && <div class="stage-whisper" role="status" aria-live="polite"><span><b>{whisper.from}:</b> {whisper.text}</span><button type="button" class="plain" aria-label="Dismiss whisper" onClick={() => setWhisper(null)}>Dismiss ×</button></div>}{stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
+  return <article class="song">
+    {whisper && <div class="stage-whisper" role="status" aria-live="polite"><span><b>{whisper.from}:</b> {whisper.text}</span><div class="row tight">{setId && <button type="button" class="plain" onClick={() => setOpen('whisper')}>Reply booth</button>}<button type="button" class="plain" aria-label="Dismiss whisper" onClick={() => setWhisper(null)}>Dismiss ×</button></div></div>}
+    {stageCue && <div class="stage-cue-banner" role="status" aria-live="polite">{stageCue}</div>}
     <header class="songhead">{back && <IconBtn n="back" label="Back" onClick={back} />}<div class="names"><h1>{title}</h1><p>{sub}</p></div>
       <div class="keybox"><span id="keylabel">Key</span><div><button aria-label="Key down" onClick={() => setKey(M.transposeKey(key, -1))}>-</button><select aria-labelledby="keylabel" value={key} onChange={e => setKey(e.target.value)}>{!keys.includes(key) && <option>{key}</option>}{keys.map(k => <option value={k}>{k}</option>)}</select><button aria-label="Key up" onClick={() => setKey(M.transposeKey(key, 1))}>+</button></div></div>
-      <button aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button><button onClick={() => setOpen('view')}><Icon n="view" />View</button>{action}
+      <button aria-pressed={showCues} onClick={() => setPref({ showTeamCues: !showCues })} title="Show or hide team & stage cues"><Icon n="note" />Cues</button>
+      {setId && <button onClick={() => setOpen('whisper')} title="Send a silent note to Tech Booth"><Icon n="tv" />Booth</button>}
+      <button aria-pressed={touchLock} title="Lock screen touches" onClick={() => { setTouchLock(x => !x); toast(!touchLock ? 'Screen touches locked' : 'Screen unlocked'); }}>{touchLock ? 'Locked' : 'Lock'}</button>
+      <button onClick={() => setOpen('view')}><Icon n="view" />Display</button>{action}
       <Menu items={[...menu, ['play', sounding ? 'Stop the chords' : 'Hear the chords', playChords], ['mic', 'Detect the key', hear], ['note', mine?.text ? 'Change my note' : 'Add my own note', () => needUser() && setWriting(mine?.text || '')], ['print', 'Print chords', () => print()]]} /></header>
     <div class={'score' + (touchLock ? ' touch-locked' : '')} ref={score}>
       {key !== baseKey && <p class="cue keyed"><span>Shown in {key} ({vocalComfortBadge(shift)}). Original: {baseKey}.</span><button onClick={() => setKey(baseKey)}>Back to {baseKey}</button>{onKey && <button onClick={attempt(() => onKey(key, shift))}>Save in {key}</button>}</p>}
-      <SongNotesBox songId={song.songId || song.id} canEdit={canEdit} initialNote={song.teamCue || ''} />
+      {showCues && (song.teamCue || canEdit || live?.leading || canControlAudio) && (
+        <div class="unified-cues noprint">
+          <SongNotesBox songId={song.songId || song.id} canEdit={canEdit} initialNote={song.teamCue || ''} />
+          {(canControlAudio || live?.leading) && (
+            <div class="stagecues" role="group" aria-label="Stage cues">
+              <span class="quiet">Flash Stage Cue:</span>
+              {STAGE_CUES.concat(['Free']).map(c => (
+                <button key={c} type="button" onClick={() => flashCue(c)}>{c}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {!live && <VoiceMemoBox songId={song.songId || song.id} />}
       {mine?.text && <button class="mynote" onClick={() => setWriting(mine.text)}><Icon n="note" /><span>{mine.text}</span></button>}
       {(note || capo > 0) && <p class="cue">{capo > 0 && <><b>Capo {capo}</b> Chords are shown as you play them. </>}{note && <><b>Note</b> {note}</>}</p>}
-      {(p.instrument === 'guitar' || p.instrument === 'piano') && p.notation === 'letters' && names.length > 0 && <div class="shapes">{names.map(n => <button key={n} onClick={() => strum(n, audio().currentTime + 0.02)}><b>{n}</b>{p.instrument === 'guitar' ? <GuitarShape chord={n} /> : <PianoShape chord={n} />}</button>)}</div>}
       {chart.sections.length > 1 && <nav class="jump" aria-label="Sections">{chart.sections.map((s, i) => <button key={i} aria-current={section === i ? 'true' : undefined} onClick={() => goSection(i)}>{s.name}</button>)}</nav>}
       {chart.sections.length
         ? <Chart chart={chart} shift={shift} songKey={baseKey} shownKey={key} capo={capo} notation={p.notation} instrument={p.instrument} font={p.font} columns={p.columns} chordColors={!!p.chordColors} collapseRepeats={!!p.collapseRepeats} active={section} line={line} sounding={sounding} onChord={c => { strum(c, audio().currentTime + 0.02); setChord(c); }} onLine={loaded && mode === 'track' && cues.length ? (s, l) => { const all = cues.filter(c => c.s === s && c.l === l), c = all.find(x => x.t > engine.position) || all[0]; if (c) { touched.current = 0; engine.seek(Math.max(0, c.t - 0.1)); } } : null} lyricsOnly={p.notation === 'hidden' || (mode === 'track' && tab === 'lyrics' && ready)} />
@@ -464,24 +492,33 @@ export function SongView({ song, setId, track: recorded, canEdit, onTrack, onSpl
       {mode === 'video' && videoBox}
       <div class="barrow">{mode !== 'video' && <button class="play" onClick={toggle} disabled={loading != null} aria-label={playing || counting ? 'Pause' : 'Play'}><Icon n={playing || counting ? 'pause' : 'play'} /></button>}
         <button class="barinfo" onClick={() => setSheet(true)}><b>{loading != null ? `Loading, ${Math.round(loading * 100)}%` : counting ? 'Counting in' : mode === 'track' && !ready ? 'No backing track' : chart.sections[section]?.name || title}</b><small>{mode === 'track' ? (rate !== 1 ? `Backing track, ${Math.round(rate * 100)}%` : 'Backing track') : mode === 'scroll' ? 'Auto-scroll' : 'YouTube'}</small></button>
-        {mode === 'track' && loaded && engine.stems.some(x => x.name === 'vocals') && <button class="karaoke-btn" aria-pressed={engine.stems.find(x => x.name === 'vocals')?.mix.mute} onClick={() => { const v = engine.stems.find(x => x.name === 'vocals'); if (v) { v.mix.mute = !v.mix.mute; engine.applyMix(); toast(v.mix.mute ? 'Vocals muted (Karaoke)' : 'Vocals on'); } }}>Vox</button>}
+        {canControlAudio && mode === 'track' && loaded && engine.stems.some(x => x.name === 'vocals') && <button class="karaoke-btn" aria-pressed={engine.stems.find(x => x.name === 'vocals')?.mix.mute} onClick={() => { const v = engine.stems.find(x => x.name === 'vocals'); if (v) { v.mix.mute = !v.mix.mute; engine.applyMix(); toast(v.mix.mute ? 'Vocals muted (Karaoke)' : 'Vocals on'); } }}>Vox</button>}
         {mode !== 'video' && <><BeatLights beats={beats} /><IconBtn n="click" label="Click" aria-pressed={clicking} onClick={toggleClick} /></>}
         <IconBtn n="up" label="Open the player" onClick={() => setSheet(true)} /></div>
       {mode === 'track' && loaded && <Wave track={track} onSeek={seek} />}
       {mode === 'scroll' && <input class="speed" type="range" min="0.25" max="3" step="0.05" value={speed} aria-label="Scroll speed" onInput={e => setSpeed(+e.target.value)} />}</aside>}
     {sheet && !wide && <Modal title="Player" onClose={() => setSheet(false)} wide class="deskmodal">{player}{deep}</Modal>}
 
-    {open === 'view' && <Modal title="View" onClose={() => setOpen(null)}>
+    {open === 'view' && <Modal title="Display & Stage View" onClose={() => setOpen(null)}>
       <div class="field"><span>I play</span><Choice label="I play" value={p.instrument} onChange={instrument => setPref({ instrument })} items={M.INSTRUMENTS.map(i => [i, i === 'all' ? 'Everything' : cap(i)])} /></div>
-      <div class="field"><span>Chords</span><Choice label="Chords" value={p.notation} onChange={notation => setPref({ notation })} items={[['letters', 'Letters'], ['numbers', 'Numbers'], ['hidden', 'Words only']]} /></div>
+      <div class="field"><span>Chords (tap any chord in chart for diagram)</span><Choice label="Chords" value={p.notation} onChange={notation => setPref({ notation })} items={[['letters', 'Letters'], ['numbers', 'Numbers'], ['hidden', 'Words only']]} /></div>
       <div class="grid2"><div class="field"><span>Text size</span><div class="step"><div><button aria-label="Smaller text" onClick={() => setPref({ font: Math.max(12, p.font - 1) })}>-</button><output>{p.font}</output><button aria-label="Larger text" onClick={() => setPref({ font: Math.min(44, p.font + 1) })}>+</button></div></div></div>
         <label class="field"><span>Capo</span><select value={capo} onChange={e => setCapo(+e.target.value)}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i ? `Fret ${i}` : 'No capo'}</option>)}</select></label>
         <div class="field"><span>Layout</span><Choice label="Layout" value={p.columns} onChange={columns => setPref({ columns })} items={[[1, 'One column'], [2, 'Two']]} /></div>
         <div class="field"><span>Count-in</span><Choice label="Count-in" value={p.countIn} onChange={countIn => setPref({ countIn })} items={[[0, 'Off'], [1, '1 bar'], [2, '2 bars']]} /></div></div>
       <div class="field"><span>Colors</span><Choice label="Colors" value={p.theme} onChange={theme => setPref({ theme })} items={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['oled', 'OLED']]} /></div>
+      <label class="check"><input type="checkbox" checked={showCues} onChange={e => setPref({ showTeamCues: e.target.checked })} />Show Team & Stage Cues bar</label>
       <label class="check"><input type="checkbox" checked={p.follow} onChange={e => setPref({ follow: e.target.checked })} />Scroll with the recording</label>
       {tip && tip.saves > 0.8 && tip.capo !== capo && <div class="hint row spread"><span>Capo {tip.capo} is easier on guitar: {tip.shapes.slice(0, 5).join(', ')}.</span><button onClick={() => setCapo(tip.capo)}>Use capo {tip.capo}</button></div>}
       <footer><button class="main" onClick={() => setOpen(null)}>Done</button></footer></Modal>}
+    {open === 'whisper' && setId && <Modal title="Whisper to Tech Booth" onClose={() => setOpen(null)}>
+      <p class="quiet">Appears only on the Tech Booth operator screen — never on the Projector or OBS stream.</p>
+      <div class="chips" style="margin:8px 0 12px">{STAGE_WHISPER_PRESETS.map(txt => <button key={txt} type="button" onClick={() => sendToBooth(txt)}>{txt}</button>)}</div>
+      <form class="row" onSubmit={e => { e.preventDefault(); sendToBooth(whisperText); }}>
+        <input class="grow" autoFocus value={whisperText} onInput={e => setWhisperText(e.target.value)} placeholder="Type a silent note to Tech Booth…" />
+        <button class="main" disabled={!whisperText.trim()}>Send</button>
+      </form>
+    </Modal>}
     {p.flash && clicking && <Flash />}
     {open === 'timing' && loaded && <Timing track={recorded} song={song} chart={written} songKey={baseKey} onSave={onTrack} onClose={() => { engine.pause(); setOpen(null); }} />}
     {writing != null && <Modal title="My note" onClose={() => setWriting(null)}><form onSubmit={attempt(async e => { e.preventDefault(); const path = `users/${u.uid}/notes/${noteId}`; if (writing.trim()) await db.set(path, { text: writing.trim(), at: Date.now() }); else await db.del(path); setWriting(null); toast('Note saved'); })}><Field label="Only you can see this" hint="It shows wherever you open this song."><textarea rows="4" autoFocus value={writing} onInput={e => setWriting(e.target.value)} placeholder="Come in soft on verse 2" /></Field><footer><button type="button" onClick={() => setWriting(null)}>Cancel</button><button class="main">Save note</button></footer></form></Modal>}

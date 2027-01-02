@@ -7,10 +7,10 @@ import { LANGS, addSong, createSetlist, createSong, day, ensureMainTeam, log, ne
 import { ACTIONS, connectMidi, midi } from './midi.js';
 import { Chart, SongView } from './song.jsx';
 import { InstallCard } from './tools.jsx';
-import { Arrange, FirstSteps, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
+import { Arrange, Flow, History, Insights, Practice, QR, Ring, SaveOffline, Sky, Verse, partOfDay, toCalendar, useReady } from './extras.jsx';
 import { BandStrip, StageBand } from './stage-art.jsx';
 import { AdminPanel, AvailabilityPanel, CopySetlistButton, DuplicateFinder, FeedbackModal, LiveBanner, QuickMoodChips, RestedReport, SetlistQRModal, TemplatePicker } from './qol.jsx';
-import { keyChangedFromHistory, pivotChord, validatePrefsBackup } from './qol-utils.js';
+import { DEFAULT_CHORD_DIRECTORIES, formatSetlistChat, getChordDirectories, keyChangedFromHistory, normalizeDomain, pivotChord, validatePrefsBackup } from './qol-utils.js';
 import { CHAT_REACTIONS, TEAM_ID, TEAM_NAME, TOPICS, canManageRecord, detectTopic, extractMentions, isAllCapsTitle, isLeaderOrAdmin, parseDateParts, roleEmoji, roleLabel, smartTitleCase } from './worship-utils.js';
 import { arrange } from './flow.js';
 import { pins, pinning, unpinAll, useSet, useSets } from './pins.js';
@@ -52,7 +52,6 @@ export function Home() {
       {next && <Playing set={next} brief />}</section>
     {items.length > 0 && <div class={p.showPractice ? 'pair' : 'single-mini'}>{p.showPractice && <ReadyCard set={next} />}<button class="minicard" onClick={() => setSaving(true)}><Icon n={kept[next.id] ? 'saved' : 'download'} /><span class="names"><b>{kept[next.id] ? 'Saved offline' : 'Save offline'}</b><span class="wrap">{kept[next.id] ? 'Works with no internet' : 'For places with no signal'}</span></span></button></div>}
     {saving && next && <SaveBox set={next} onClose={() => setSaving(false)} />}
-    <FirstSteps songs={songs} sets={sets} onAdd={() => openAdd()} onPlan={() => setMaking(true)} />
     <InstallCard />
     <nav class="quickacts" aria-label="Shortcuts"><button onClick={() => openAdd()}><Icon n="plus" />Add a song</button><button onClick={() => setMaking(true)}><Icon n="list" />New setlist</button><button onClick={() => panel.set('tools')}><Icon n="tune" />Tuner</button><button onClick={() => go('/storage')}><Icon n="saved" />Saved tracks</button></nav>
     {soon.length > 1 && <section><h2>Coming up</h2><ul class="list">{soon.slice(1, 4).map(s => <SetRow s={s} key={s.id} />)}</ul></section>}
@@ -86,14 +85,18 @@ export function Songs() {
   const list = (all || [])
     .filter(s => has(s, q) && (!lang || s.language === lang) && (!tag || s.tags?.includes(tag) || s.genre === tag) && (!topicFilter || (s.topic || detectTopic(s)) === topicFilter))
     .sort({ new: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0), az: (a, b) => a.title.localeCompare(b.title), rating: (a, b) => rating(b).avg - rating(a).avg || rating(b).n - rating(a).n, popular: (a, b) => rating(b).n - rating(a).n, rest: (a, b) => (sung[a.id] || '').localeCompare(sung[b.id] || '') }[sort]);
-  const allCaps = (library || []).filter(s => isAllCapsTitle(s.title) && canManageRecord(s, u, appRole));
+  const allCaps = (library || []).filter(s => (isAllCapsTitle(s.title) || isAllCapsTitle(s.artist)) && canManageRecord(s, u, appRole));
   const fixAllCaps = attempt(async () => {
     if (!allCaps.length) return;
-    if (!await confirmBox('Fix ALL CAPS titles?', `Convert ${allCaps.length} song title${allCaps.length > 1 ? 's' : ''} to Smart Title Case (keeping acronyms and sacred words)?`, 'Fix titles')) return;
+    if (!await confirmBox('Fix ALL CAPS titles & artists?', `Convert ${allCaps.length} song${allCaps.length > 1 ? 's' : ''} to Smart Title Case (keeping acronyms and sacred words)?`, 'Fix titles')) return;
     for (const s of allCaps) {
-      await db.update('songs/' + s.id, { title: smartTitleCase(s.title), updatedAt: Date.now() });
+      await db.update('songs/' + s.id, {
+        ...(isAllCapsTitle(s.title) ? { title: smartTitleCase(s.title) } : {}),
+        ...(isAllCapsTitle(s.artist) ? { artist: smartTitleCase(s.artist) } : {}),
+        updatedAt: Date.now(),
+      });
     }
-    toast(`Updated ${allCaps.length} title${allCaps.length > 1 ? 's' : ''}`);
+    toast(`Updated ${allCaps.length} song${allCaps.length > 1 ? 's' : ''}`);
   });
   const n = k => { const c = pools[k]?.filter(s => has(s, q)).length; return c ? ` ${c}` : ''; }, add = () => openAdd({ q });
   return <div class="page"><div class="titlebar"><h1>Songs</h1><div class="songs-toolbar"><button onClick={() => go('/storage')}><Icon n="saved" />Saved</button>{u && <button onClick={() => setStats(true)}><Icon n="chart" />Stats</button>}{u && <button onClick={() => setShowRested(true)}>Rested</button>}{u && <button onClick={() => setShowDups(true)}>Duplicates</button>}{allCaps.length > 0 && <button onClick={fixAllCaps}>Fix CAPS ({allCaps.length})</button>}<button class="main wideonly" onClick={add}><Icon n="plus" />Add a song</button></div></div>
@@ -160,13 +163,6 @@ function NewSetlist({ onClose }) {
     go('/setlists/' + id);
   })}><Field label="Name"><input autoFocus value={t} onInput={e => setT(e.target.value)} placeholder="Sunday morning" /></Field><Field label="Date"><input type="date" value={d} onInput={e => setD(e.target.value)} /></Field><footer><button type="button" onClick={onClose}>Cancel</button><button class="main">Create setlist</button></footer></form></Modal>;
 }
-async function duplicate(set) {
-  const id = await createSetlist(set.title, nextSunday()), was = await db.get(`setlists/${set.id}/private/tracks`).catch(() => null), items = [], tracks = {};
-  for (const i of set.items || []) { const n = newId(); items.push({ ...i, id: n }); if (was?.items?.[i.id]) tracks[n] = was.items[i.id]; }
-  await db.update('setlists/' + id, { items }); await db.set(`setlists/${id}/private/tracks`, { items: tracks }); await log(id, `copied it from ${set.title}`);
-  go('/setlists/' + id); toast('Copied. Change the name or date in Settings.');
-}
-const asText = set => [set.title, day(set.date), '', ...(set.items || []).map((i, n) => `${n + 1}. ${i.title}${i.artist ? ` (${i.artist})` : ''}${i.key ? `, key of ${i.key}` : ''}${i.leads ? `, ${i.leads} leads` : ''}${i.note ? `. ${i.note}` : ''}`)].join('\n');
 function AddToSetlist({ song, track, onClose }) {
   const u = user.get(), appRole = useAppRole(), all = useList('setlists', { limit: 300 }), l = newest((all || []).filter(s => canManageRecord(s, u, appRole)));
   return <Modal title={`Add ${song.title} to a setlist`} onClose={onClose}>{all === undefined ? <Loading /> : <ul class="list">{l.map(s => <li class="item"><span class="names"><b>{s.title}</b><span>{day(s.date)}</span></span><button onClick={attempt(async () => { await addSong(s, song, track); toast(`Added to ${s.title}`); onClose(); })}>Add</button></li>)}</ul>}
@@ -229,8 +225,8 @@ export function SetlistPage({ id }) {
   return <div class="page setlist"><div class="titlebar"><div><button class="plain" onClick={() => go('/setlists')}><Icon n="back" />Setlists</button><h1>{set.title}</h1><p class="quiet">{day(set.date)}. {items.length} song{items.length === 1 ? '' : 's'}, about {mins(items)} min. By {set.ownerName}.</p></div>
     <div class="row noprint">{items.length > 0 && <button class={'main big' + (isLive ? ' islive' : '')} onClick={() => go(`/perform/${id}/${(isLive && live.itemId) || items[0].id}`)}><Icon n="play" />{isLive ? `Join ${live.name}, live now` : 'Start'}</button>}
       <button onClick={() => go('/booth/' + id)}><Icon n="tv" />Tech Booth</button><CopySetlistButton set={set} roster={rosterDoc?.list || []} /><button onClick={() => setBox('qr')}>QR</button>{u && <button onClick={() => setBox('people')}><Icon n="users" />People</button>}
-{u && <button class={kept ? 'kept' : ''} onClick={() => setBox('offline')}><Icon n={kept ? 'saved' : 'download'} />{saving != null ? `Saving, ${Math.round(saving * 100)}%` : kept ? 'Saved' : 'Save offline'}</button>}
-      <Menu items={[['tv', 'Open Tech Booth', () => go('/booth/' + id)], items.length > 0 && ['tv', 'Show projector screen', () => go(`/show/${id}/${items[0].id}`)], ['share', 'Send as a message', () => share(set.title, asText(set))], set.date && ['cal', 'Add to calendar', () => toCalendar(set)], ['print', 'Print the list', () => print()], items.length > 0 && ['book', 'Print all the charts', () => setBox('book')], u && ['copy', 'Make a copy', attempt(() => duplicate(set))], editor && ['gear', 'Settings', () => setBox('settings')], u && ['clock', 'Edit logs', () => setBox('logs')]]} /></div></div>
+      {u && <button class={kept ? 'kept' : ''} onClick={() => setBox('offline')}><Icon n={kept ? 'saved' : 'download'} />{saving != null ? `Saving, ${Math.round(saving * 100)}%` : kept ? 'Saved' : 'Save offline'}</button>}
+      <Menu items={[['share', 'Send as a message', () => share(set.title, formatSetlistChat({ ...set, dateLabel: day(set.date), roster: rosterDoc?.list || [] }, location.origin))], set.date && ['cal', 'Add to calendar', () => toCalendar(set)], ['print', 'Print the list', () => print()], items.length > 0 && ['book', 'Print all the charts', () => setBox('book')], editor && ['gear', 'Settings', () => setBox('settings')], u && ['clock', 'Edit logs', () => setBox('logs')]]} /></div></div>
     {copy && <p class="hint">You're seeing the copy saved on this device. Changes need a connection.</p>}
     {items.length > 6 && <label class="searchbox noprint"><Icon n="search" /><input type="search" aria-label="Search this setlist" placeholder="Search this setlist" value={q} onInput={e => setQ(e.target.value)} /></label>}
     {shown.length ? <ol class={'list numbered' + (drag ? ' dragging' : '')} ref={list}>{shown.map(it => { const i = items.indexOf(it); return <li class={'item' + (drag?.i === i ? ' lifted' : '')} key={it.id} style={slide(i)}>
@@ -257,8 +253,17 @@ export function SetlistPage({ id }) {
 }
 // Every chart in the set, one song to a page.
 function Book({ set, onClose }) {
-  useEffect(() => { const t = setTimeout(() => { print(); onClose(); }, 300); return () => clearTimeout(t); }, []);
-  return <div class="book">{(set.items || []).map(i => { const c = arrange(M.parseChart(i.chart), i.order); return <article key={i.id}><h1>{i.title}</h1><p>{[i.key && `Key of ${i.key}`, i.bpm && `${i.bpm} BPM`, i.leads && `${i.leads} leads`, i.note].filter(Boolean).join('. ')}</p><Chart chart={c} shift={0} shownKey={i.key || 'C'} notation="letters" instrument="all" font={15} capo={0} /></article>; })}</div>;
+  useEffect(() => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; onClose(); } };
+    addEventListener('afterprint', finish, { once: true });
+    let t1, t2;
+    const raf = requestAnimationFrame(() => {
+      t1 = setTimeout(() => { print(); t2 = setTimeout(finish, 4000); }, 250);
+    });
+    return () => { removeEventListener('afterprint', finish); cancelAnimationFrame(raf); clearTimeout(t1); clearTimeout(t2); };
+  }, []);
+  return <div class="book">{(set.items || []).map((i, idx) => { const c = arrange(M.parseChart(i.chart), i.order); return <article key={i.id}><h1>{idx + 1}. {i.title}</h1><p>{[i.artist, i.key && `Key of ${i.key}`, i.bpm && `${i.bpm} BPM`, i.leads && `${i.leads} leads`, i.note].filter(Boolean).join(' · ')}</p>{c.sections.length ? <Chart chart={c} shift={0} shownKey={i.key || 'C'} notation="letters" instrument="all" font={15} capo={0} /> : <p class="quiet">No chord chart saved for this song yet.</p>}</article>; })}</div>;
 }
 // Which setlist is open, so the Add button on phones can add straight to it.
 export const here = store(null);
@@ -304,7 +309,7 @@ function PickSongs({ set, onClose }) {
   const one = async s => { if (busy) return; setBusy(s.id); try { await add(s); } catch (e) { toast(e, true); } setBusy(null); }, flat = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const many = attempt(async () => {
     const titles = text.split('\n').map(t => t.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim()).filter(Boolean).slice(0, 40); if (!titles.length) return; setBusy('all'); let made = 0;
-    try { for (const t of titles) { const [rawName, artist = ''] = t.split(/\s+[-–—]\s+/), name = smartTitleCase(rawName), old = all.find(s => flat(s.title) === flat(name)); if (old) await add(old); else { const d = { title: name, artist }, id = await createSong(d); await add({ ...d, id, chart: '' }); made++; } } toast(`Added ${titles.length} song${titles.length === 1 ? '' : 's'}${made ? `. ${made} still need${made === 1 ? '' : 's'} a chart.` : ''}`); onClose(); } finally { setBusy(null); }
+    try { for (const t of titles) { const [rawName, rawArtist = ''] = t.split(/\s+[-–—]\s+/), name = smartTitleCase(rawName), artist = rawArtist ? smartTitleCase(rawArtist) : '', old = all.find(s => flat(s.title) === flat(name)); if (old) await add(old); else { const d = { title: name, artist }, id = await createSong(d); await add({ ...d, id, chart: '' }); made++; } } toast(`Added ${titles.length} song${titles.length === 1 ? '' : 's'}${made ? `. ${made} still need${made === 1 ? '' : 's'} a chart.` : ''}`); onClose(); } finally { setBusy(null); }
   });
   const fresh = () => { onClose(); openAdd({ setId: set.id, q }); };
   return <Modal title={`Add to ${set.title}`} onClose={onClose} wide class="tall"><Tabs label="Add songs" value={way} onChange={setWay} items={[['all', 'Church library'], ['list', 'Paste a list']]} />
@@ -399,7 +404,16 @@ export function Band({ tab = 'chat' }) {
     {inviting && <Modal title={`Invite to ${TEAM_NAME}`} onClose={() => setInviting(false)}><Invite kind="teams" id={TEAM_ID} /></Modal>}</div>;
 }
 function TeamMembers({ team }) {
-  const u = user.use(), dir = useDirectory(), roles = useList(u ? 'roles' : null);
+  const u = user.use(), appRole = useAppRole(), dir = useDirectory(), roles = useList(u ? 'roles' : null);
+  useEffect(() => {
+    if (!u || appRole !== 'super_admin' || !team || !dir?.length) return;
+    const curIds = new Set(team.memberIds || []);
+    const missing = dir.filter(m => m.id && !curIds.has(m.id));
+    if (!missing.length) return;
+    const patch = { memberIds: [...curIds, ...missing.map(m => m.id)], updatedAt: Date.now() };
+    for (const m of missing) patch[`members.${m.id}`] = { name: m.name || 'Team Member', role: 'member' };
+    db.update(`teams/${TEAM_ID}`, patch).catch(() => {});
+  }, [u?.uid, appRole, team?.id, dir?.length]);
   const roleByUid = Object.fromEntries((roles || []).map(r => [r.id, r.role]));
   const map = new Map();
   for (const m of dir || []) map.set(m.id, { uid: m.id, name: m.name || 'Member', role: m.role || '', role2: m.role2 || '', awayDates: Array.isArray(m.awayDates) ? m.awayDates : [], appRole: roleByUid[m.id] || m.appRole || 'member' });
@@ -873,12 +887,53 @@ export function Settings({ onClose }) {
       <label class="switch"><input type="checkbox" checked={p.showLastSung !== false} onChange={e => setPref({ showLastSung: e.target.checked })} /><span><b>Show "Last sung" caption</b><small>Displays "Sung X days ago" under each song in the library.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.showMoodTags} onChange={e => setPref({ showMoodTags: e.target.checked })} /><span><b>Show mood & style filter tags</b><small>Shows Fast Praise, Slow Worship, Altar, etc. on the Songs page.</small></span></label>
       <label class="switch"><input type="checkbox" checked={!!p.showTemplates} onChange={e => setPref({ showTemplates: e.target.checked })} /><span><b>Show setlist templates</b><small>Shows the Template button on the Setlists page.</small></span></label>
-      <label class="field"><span>Extra chord search websites</span><textarea rows={2} value={p.extraChordSites || ''} onInput={e => setPref({ extraChordSites: e.target.value })} placeholder="e.g. praisecharts.com, songselect.ccli.com" /><small>One domain per line or comma-separated. Appears in Add a Song.</small></label>
+      <ChordDirectoriesSetting p={p} />
       <button class="self" onClick={() => panel.set('midi')}>Pedals, MIDI and shortcuts</button></>}
     {tab === 'storage' && <>{use && <><p>The team has used {size(use.used)} of {size(use.limit)} for shared backing tracks. It's free, and stops when full.</p><progress value={use.used / use.limit} aria-label="Storage used" /></>}
       {u && <div class="field"><span>Church library backup</span><div class="row"><button onClick={backup}>Save a backup</button><button onClick={() => pick.current.click()}>Add from a backup</button><input ref={pick} hidden type="file" accept=".json" onChange={e => { restore(e.target.files[0]); e.target.value = ''; }} /><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'living-bread-prefs', prefs: prefs.get() }, null, 1)], { type: 'application/json' })); a.download = 'Living Bread Worship preferences.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }}>Export prefs</button><button onClick={() => prefPick.current.click()}>Import prefs</button><input ref={prefPick} hidden type="file" accept=".json" onChange={attempt(async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const j = JSON.parse(await f.text()); const clean = validatePrefsBackup(j?.prefs || j); if (!clean || !Object.keys(clean).length) throw new Error('Invalid preferences file.'); setPref(clean); toast('Preferences restored'); })} /></div><small>Backups hold songs, setlists, words, and chords (not backing tracks).</small></div>}
       <div class="field"><span>This device</span><div class="row"><button class="main" onClick={() => { onClose(); go('/storage'); }}><Icon n="saved" />Manage saved tracks</button><button onClick={attempt(async () => { await unpinAll(); await offline.clear(); toast('Downloads removed'); })}>Remove downloads</button><button onClick={attempt(async () => { await caches.delete('livingbread-model'); toast('Splitter removed. It downloads again when you need it.'); })}>Remove the splitter</button></div></div></>}
   {avail && <AvailabilityPanel onClose={() => setAvail(false)} />}{fb && <FeedbackModal onClose={() => setFb(false)} />}{adminOpen && <AdminPanel teams={mainTeam ? [mainTeam] : []} onClose={() => setAdminOpen(false)} />}</Modal>;
+}
+
+function ChordDirectoriesSetting({ p }) {
+  const dirs = getChordDirectories(p);
+  const [label, setLabel] = useState('');
+  const [domain, setDomain] = useState('');
+  const saveDirs = next => setPref({ chordDirectories: next, extraChordSites: '' });
+  const addDir = () => {
+    const dom = normalizeDomain(domain);
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) return toast('Enter a valid website domain (e.g. praisecharts.com)', true);
+    if (dirs.some(d => d.domain === dom)) return toast('That website is already in the list.', true);
+    const cleanLabel = label.trim() || dom.replace(/^www\./, '').split('.')[0];
+    saveDirs([...dirs, { id: 'dir-' + Date.now(), label: cleanLabel, domain: dom, enabled: true }]);
+    setLabel('');
+    setDomain('');
+  };
+  return <div class="field chord-dirs">
+    <div class="spread row">
+      <span>Chord song directories</span>
+      <button type="button" class="plain" onClick={() => saveDirs(DEFAULT_CHORD_DIRECTORIES.map(d => ({ ...d })))}>Reset defaults</button>
+    </div>
+    <small>Enabled sites are automatically scanned in Add a Song.</small>
+    <ul class="list" style="margin-top:6px">
+      {dirs.map((d, i) => (
+        <li class="item" key={d.id || d.domain}>
+          <input type="checkbox" aria-label={`Enable ${d.label}`} checked={d.enabled !== false} onChange={e => saveDirs(dirs.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))} />
+          <input class="grow" aria-label="Directory label" value={d.label} onInput={e => saveDirs(dirs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+          <input class="grow" aria-label="Directory domain" value={d.domain} onChange={e => {
+            const dom = normalizeDomain(e.target.value);
+            if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) saveDirs(dirs.map((x, j) => (j === i ? { ...x, domain: dom } : x)));
+          }} />
+          <IconBtn n="trash" label={`Remove ${d.label}`} onClick={() => saveDirs(dirs.filter((_, j) => j !== i))} />
+        </li>
+      ))}
+    </ul>
+    <div class="row tight" style="margin-top:6px">
+      <input class="grow" value={label} onInput={e => setLabel(e.target.value)} placeholder="Site name (e.g. CCLI)" />
+      <input class="grow" value={domain} onInput={e => setDomain(e.target.value)} placeholder="domain.com" />
+      <button type="button" onClick={addDir}>Add site</button>
+    </div>
+  </div>;
 }
 export function MidiPage({ onClose }) {
   const m = midi.use(), p = prefs.use();

@@ -1,7 +1,7 @@
-// The whole server: serves settings, looks up songs, and keeps the band's audio in Workers KV.
+// The whole server: serves settings, searches chord directories & YouTube, and keeps the band's audio in Workers KV.
 // Everything here runs on Cloudflare's Free plan, which stops at its limits and never bills.
 import { HttpError, firebaseConfig, requireAllowed, requireUser } from './auth.js';
-import { searchSongs } from './search.js';
+import { fetchChordChart, searchChordDirectories, searchYouTube } from './search.js';
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const TYPES = { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac', aac: 'audio/aac' };
@@ -26,14 +26,74 @@ async function route(req, env, url, ctx) {
   const path = url.pathname, is = (m, p) => req.method === m && path === p;
   if (is('GET', '/api/config')) return json({ firebase: firebaseConfig(env) });
 
-  if (is('GET', '/api/search')) {
+  if (is('GET', '/api/chord-search')) {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 120);
-    if (q.length < 2) return json({ songs: [] });
-    const key = new Request(`${url.origin}/api/search?q=${encodeURIComponent(q.toLowerCase())}`), hit = await caches.default.match(key);
+    const domains = (url.searchParams.get('domains') || '').split(',').filter(Boolean);
+    if (q.length < 2) return json({ results: [], searchedDomains: domains });
+    const cacheUrl = `${url.origin}/api/chord-search?q=${encodeURIComponent(q.toLowerCase())}&d=${encodeURIComponent(domains.sort().join(','))}`;
+    const key = new Request(cacheUrl), hit = await caches.default.match(key);
     if (hit) return hit;
-    const songs = await searchSongs(q), res = json({ songs }, 200, { 'Cache-Control': 'public, max-age=86400' });
-    if (songs.length) ctx.waitUntil(caches.default.put(key, res.clone()));
+    const payload = await searchChordDirectories(q, domains);
+    const res = json(payload, 200, { 'Cache-Control': 'public, max-age=1800' });
+    if (payload.results.length) ctx.waitUntil(caches.default.put(key, res.clone()));
     return res;
+  }
+
+  if (is('GET', '/api/chord-fetch')) {
+    const target = (url.searchParams.get('url') || '').trim();
+    if (!target) throw new HttpError(400, 'Missing chord URL.');
+    try {
+      const chart = await fetchChordChart(target);
+      return json(chart);
+    } catch (e) {
+      throw new HttpError(422, e?.message || 'Could not extract chords from that website.');
+    }
+  }
+
+  if (is('GET', '/api/yt-search')) {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 120);
+    if (q.length < 2) return json({ videos: [] });
+    const key = new Request(`${url.origin}/api/yt-search?q=${encodeURIComponent(q.toLowerCase())}`), hit = await caches.default.match(key);
+    if (hit) return hit;
+    const videos = await searchYouTube(q);
+    const res = json({ videos }, 200, { 'Cache-Control': 'public, max-age=1800' });
+    if (videos.length) ctx.waitUntil(caches.default.put(key, res.clone()));
+    return res;
+  }
+
+  if (is('GET', '/api/yt-status')) {
+    return json({ search: true, capture: Boolean(env.YT_AUDIO_PROXY), format: 'm4a', bitrate: '128k', mime: 'audio/mp4', reason: env.YT_AUDIO_PROXY ? '' : 'Direct YouTube audio capture requires running the Node server with yt-dlp/ffmpeg or setting YT_AUDIO_PROXY.' });
+  }
+
+  if (is('GET', '/api/yt-audio')) {
+    const proxy = String(env.YT_AUDIO_PROXY || '').trim().replace(/\/+$/, '');
+    const id = (url.searchParams.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new HttpError(400, 'Invalid YouTube video ID.');
+    if (!proxy) throw new HttpError(501, 'YouTube audio capture is not configured on this edge worker. Use the church desktop server or drop an audio file.');
+    const up = await fetch(`${proxy}?id=${encodeURIComponent(id)}`).catch(() => null);
+    if (!up || !up.ok) throw new HttpError(502, 'Could not fetch audio from YouTube proxy.');
+    return new Response(up.body, { status: 200, headers: { 'Content-Type': up.headers.get('Content-Type') || 'audio/mp4', 'Cache-Control': 'no-store' } });
+  }
+
+  if (is('GET', '/api/split-cloud/status')) {
+    return json({ configured: Boolean(env.GPU_SPLITTER_URL) });
+  }
+
+  if (is('POST', '/api/split-cloud')) {
+    await requireUser(req, env, url);
+    const target = String(env.GPU_SPLITTER_URL || '').trim().replace(/\/+$/, '');
+    if (!target) throw new HttpError(501, 'Optional Cloud GPU server is not configured yet (set GPU_SPLITTER_URL).');
+    const up = await fetch(`${target}/split`, {
+      method: 'POST',
+      headers: { 'Content-Type': req.headers.get('Content-Type') || 'application/octet-stream' },
+      body: req.body,
+    }).catch(() => null);
+    if (!up) throw new HttpError(502, 'Could not reach Cloud GPU splitter server.');
+    if (!up.ok) {
+      const errText = await up.text().catch(() => '');
+      throw new HttpError(up.status, errText || 'Cloud GPU splitter returned an error.');
+    }
+    return new Response(up.body, { status: 200, headers: { 'Content-Type': up.headers.get('Content-Type') || 'application/json', 'Cache-Control': 'no-store' } });
   }
 
   if (is('GET', '/api/usage')) {

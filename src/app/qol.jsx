@@ -4,12 +4,12 @@ import { Icon, MemberName, Modal, Tabs, attempt, confirmBox, files as disk, go, 
 import { QR } from './extras.jsx';
 import { db, isLocal } from './store.js';
 import { createSetlist, day, syncDirectory, today, useAppRole, useDirectory } from './data.js';
-import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
+import { APP_CHANGELOG, APP_VERSION, MOOD_TAGS, SETLIST_TEMPLATES, findDuplicateSetlists, findDuplicates, formatSetlistChat, restedSongs, sha256Hex, verifyAdminPin } from './qol-utils.js';
 import { canManageRecord, roleEmoji, smartTitleCase } from './worship-utils.js';
 
 export function CopySetlistButton({ set, roster = [] }) {
   const copy = attempt(async () => {
-    const text = formatSetlistChat({ ...set, roster }, location.origin);
+    const text = formatSetlistChat({ ...set, dateLabel: day(set.date), roster }, location.origin);
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       toast('Copied setlist summary for group chat');
@@ -157,7 +157,10 @@ export function VoiceMemoBox({ songId }) {
 
 export function DuplicateFinder({ songs, sets, onClose }) {
   const u = user.use(), appRole = useAppRole();
-  const groups = findDuplicates(songs || []);
+  const [tab, setTab] = useState('songs');
+  const groups = findDuplicates(songs || [], sets || []);
+  const setGroups = findDuplicateSetlists(sets || []);
+
   const merge = attempt(async (keep, group) => {
     const others = group.filter(x => x.id !== keep.id);
     if (!others.length) return;
@@ -166,7 +169,7 @@ export function DuplicateFinder({ songs, sets, onClose }) {
     if (!await confirmBox(
       `Merge ${others.length} duplicate${others.length > 1 ? 's' : ''}?`,
       `Keep "${keep.title}" and remove ${others.length} other copy${others.length > 1 ? 's' : ''}. Setlists referencing removed copies will be updated to point to the kept song.`,
-      'Merge'
+      'Merge',
     )) return;
     const dropIds = new Set(others.map(x => x.id));
     let remapped = 0;
@@ -181,21 +184,82 @@ export function DuplicateFinder({ songs, sets, onClose }) {
     for (const d of others) await db.del('songs/' + d.id);
     toast(`Kept "${keep.title}"${remapped ? ` · updated ${remapped} setlist${remapped > 1 ? 's' : ''}` : ''}`);
   });
-  return <Modal title="Duplicate songs" onClose={onClose}>
-    {!groups.length ? <p class="quiet">No near-identical song titles found.</p> : groups.map((g, gi) => {
-      const canMerge = g.every(x => x.id === g[0].id || canManageRecord(x, u, appRole));
-      return <section key={gi} class="dup-group">
-        <h3>{smartTitleCase(g[0].title)} ({g.length} versions)</h3>
-        <ul class="list">
-          {g.map(s => (
-            <li key={s.id} class="item">
-              <span class="names"><b>{s.title}</b><span>{s.artist || 'Unknown'} · {s.key || '?'} · {(s.chart || '').length} chars{s.ownerName ? ` · by ${s.ownerName}` : ''}</span></span>
-              {g.length > 1 && <button class="plain" disabled={!canMerge && !g.every(x => x.id === s.id || canManageRecord(x, u, appRole))} onClick={() => merge(s, g)}>Keep this</button>}
-            </li>
-          ))}
-        </ul>
-      </section>;
-    })}
+
+  const mergeSetlists = attempt(async (keep, group) => {
+    const others = group.filter(x => x.id !== keep.id);
+    if (!others.length) return;
+    if (others.some(x => !canManageRecord(x, u, appRole))) return toast('Only owners, Leaders, or Super Admins can delete duplicate setlists.', true);
+    if (!await confirmBox(
+      `Keep "${keep.title}" (${keep.date ? day(keep.date) : 'No date'})?`,
+      `Remove ${others.length} duplicate setlist${others.length > 1 ? 's' : ''}. This deletes the other copies permanently.`,
+      'Remove duplicates',
+    )) return;
+    for (const o of others) {
+      const p = 'setlists/' + o.id;
+      for (const x of ['/private/tracks', '/private/roster', '/private/invite']) await db.del(p + x).catch(() => {});
+      await db.del('live/' + o.id).catch(() => {});
+      await db.del(p);
+    }
+    toast(`Kept "${keep.title}" and removed ${others.length} duplicate${others.length > 1 ? 's' : ''}`);
+  });
+
+  return <Modal title="Duplicate finder" onClose={onClose} wide>
+    <Tabs label="Duplicate type" value={tab} onChange={setTab} items={[['songs', `Songs (${groups.length})`], ['setlists', `Setlists (${setGroups.length})`]]} />
+    {tab === 'songs' ? (
+      !groups.length ? <p class="quiet">No duplicate song titles found.</p> : groups.map((g, gi) => (
+        <section key={gi} class="dup-group">
+          <h3>{smartTitleCase(g[0].title)} ({g.length} copies)</h3>
+          <ul class="list">
+            {g.map(s => {
+              const st = s._stats || {};
+              const canKeep = g.every(x => x.id === s.id || canManageRecord(x, u, appRole));
+              return <li key={s.id} class={'item' + (s._recommended ? ' dup-best' : '')}>
+                <span class="names">
+                  <b>{s.title}{s._recommended && <span class="dup-rec">Recommended to keep</span>}</b>
+                  <span class="dup-stats">
+                    <span>Score: {s._score || 0}</span>
+                    <span>{st.chartChars ? `${st.chartChars} chart chars` : 'No chart'}</span>
+                    {st.sectionsCount > 0 && <span>{st.sectionsCount} sections</span>}
+                    <span>{s.key ? `Key ${s.key}` : 'No key'}</span>
+                    {s.bpm ? <span>{s.bpm} BPM</span> : null}
+                    <span>{s.artist || 'No artist'}</span>
+                    {st.hasTrack && <span>Backing track</span>}
+                    {st.usageCount > 0 && <span>Used in {st.usageCount} setlist{st.usageCount > 1 ? 's' : ''}</span>}
+                    {st.updatedAt > 0 && <span>Updated {new Date(st.updatedAt).toLocaleDateString()}</span>}
+                  </span>
+                </span>
+                <button class={s._recommended ? 'main' : 'plain'} disabled={!canKeep} onClick={() => merge(s, g)}>{s._recommended ? 'Keep recommended' : 'Keep this'}</button>
+              </li>;
+            })}
+          </ul>
+        </section>
+      ))
+    ) : (
+      !setGroups.length ? <p class="quiet">No duplicate setlists detected.</p> : setGroups.map((g, gi) => (
+        <section key={gi} class="dup-group">
+          <h3>{g[0].title} ({g.length} copies)</h3>
+          <ul class="list">
+            {g.map(st => {
+              const meta = st._stats || {};
+              const canKeep = g.every(x => x.id === st.id || canManageRecord(x, u, appRole));
+              return <li key={st.id} class={'item' + (st._recommended ? ' dup-best' : '')}>
+                <span class="names">
+                  <b>{st.title}{st._recommended && <span class="dup-rec">Recommended to keep</span>}</b>
+                  <span class="dup-stats">
+                    <span>{st.date ? day(st.date) : 'No date'}</span>
+                    <span>{meta.itemsCount || 0} songs</span>
+                    <span>{meta.chartedCount || 0} with charts</span>
+                    {st.ownerName && <span>By {st.ownerName}</span>}
+                    {meta.updatedAt > 0 && <span>Updated {new Date(meta.updatedAt).toLocaleDateString()}</span>}
+                  </span>
+                </span>
+                <button class={st._recommended ? 'main' : 'plain'} disabled={!canKeep} onClick={() => mergeSetlists(st, g)}>{st._recommended ? 'Keep recommended' : 'Keep this'}</button>
+              </li>;
+            })}
+          </ul>
+        </section>
+      ))
+    )}
   </Modal>;
 }
 

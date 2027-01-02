@@ -1,6 +1,6 @@
 // Shared SlideCanvas renderer + Zero-UI HDMI Projector (/show),
 // Transparent OBS Lower-Third Browser Source (/obs), and Phone QR Remote (/remote).
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as M from './music.js';
 import { arrange } from './flow.js';
 import { useSet } from './pins.js';
@@ -29,11 +29,14 @@ function bgStyle(bgId = 'midnight', bgImage = '') {
 
 /**
  * Shared 16:9 canvas rendered identically on Booth previews and full-screen /show.
- * Uses pure text nodes (zero raw HTML injection) and compositor-only transitions.
+ * Uses pure text nodes (zero raw HTML injection), auto-fits full projector typography,
+ * and never renders stage/booth whispers.
  */
 export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
   const [pdfSrc, setPdfSrc] = useState('');
   const [now, setNow] = useState(() => Date.now());
+  const boxRef = useRef(null);
+  const fitRef = useRef(null);
 
   useEffect(() => {
     let alive = true;
@@ -54,24 +57,60 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
 
   const s = state || makeBroadcastState();
   const mode = s.mode || 'normal';
+  const kind = s.kind || 'song';
   const isMotion = !s.bgImage && (BACKGROUNDS.find(b => b.id === s.bg)?.type === 'motion');
   const style = mode === 'black' ? { background: '#000' } : bgStyle(s.bg, s.bgImage);
+  const fitSig = `${s.seq}|${kind}|${mode}|${s.heading || ''}|${s.footer || ''}|${(s.lines || []).join('\n')}|${(s.secondary || []).join('\n')}`;
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const el = fitRef.current;
+    if (!box || !el || compact || mode !== 'normal' || kind === 'pdf' || kind === 'countdown' || kind === 'ppt_handoff') {
+      if (el) el.style.removeProperty('--fit-px');
+      return;
+    }
+    const fit = () => {
+      const w = box.clientWidth;
+      const h = box.clientHeight;
+      if (w < 60 || h < 60) return;
+      let lo = 20;
+      let hi = Math.max(44, Math.min(180, Math.round(h * 0.25)));
+      let best = lo;
+      for (let i = 0; i < 9 && lo <= hi; i++) {
+        const mid = (lo + hi) >> 1;
+        el.style.setProperty('--fit-px', `${mid}px`);
+        if (el.scrollWidth <= w * 0.90 && el.scrollHeight <= h * 0.84) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      el.style.setProperty('--fit-px', `${best}px`);
+    };
+    fit();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(fit);
+      ro.observe(box);
+      return () => ro.disconnect();
+    }
+  }, [compact, mode, kind, fitSig]);
 
   return (
-    <div class={`lbw-canvas${compact ? ' is-compact' : ''}${isMotion && mode !== 'black' ? ' is-motion' : ''}`} style={style}>
+    <div ref={boxRef} class={`lbw-canvas${compact ? ' is-compact' : ''}${isMotion && mode !== 'black' ? ' is-motion' : ''}`} style={style}>
       {mode === 'black' ? null : mode === 'logo' ? (
         <div class="lbw-logo-hold">
           {showLogoMark && <img src="/logo.webp" alt="Living Bread Worship" />}
         </div>
-      ) : mode === 'clear_text' ? null : s.kind === 'pdf' && pdfSrc ? (
+      ) : mode === 'clear_text' ? null : kind === 'pdf' && pdfSrc ? (
         <img class="lbw-pdf-img" src={pdfSrc} alt={s.heading || 'Slide'} />
-      ) : s.kind === 'countdown' ? (
+      ) : kind === 'countdown' ? (
         <div class="lbw-countdown">
           <p class="lbw-cd-label">{s.countdownLabel || 'Worship starts in'}</p>
           <strong class="lbw-cd-time">{formatCountdown((s.countdownTo || 0) - now)}</strong>
           {s.heading && <p class="lbw-cd-sub">{s.heading}</p>}
         </div>
-      ) : s.kind === 'ppt_handoff' ? (
+      ) : kind === 'ppt_handoff' ? (
         <div class="lbw-logo-hold">
           {compact ? (
             <div class="lbw-ppt-mini">
@@ -82,14 +121,14 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
             showLogoMark && <img src="/logo.webp" alt="Living Bread Worship" />
           )}
         </div>
-      ) : s.kind === 'announcement' ? (
-        <div class="lbw-slide-text is-announce" key={s.seq}>
+      ) : kind === 'announcement' ? (
+        <div ref={fitRef} class="lbw-slide-text is-announce" key={s.seq}>
           {s.heading && <h2>{s.heading}</h2>}
           {(s.lines || []).map((l, i) => <p key={i}>{l}</p>)}
           {s.footer && <small class="lbw-ref">{s.footer}</small>}
         </div>
-      ) : s.kind === 'scripture' ? (
-        <div class="lbw-slide-text is-scripture" key={s.seq}>
+      ) : kind === 'scripture' ? (
+        <div ref={fitRef} class="lbw-slide-text is-scripture" key={s.seq}>
           {(s.lines || []).map((l, i) => <p key={i}>{l}</p>)}
           {s.heading && (
             <small class="lbw-ref">
@@ -98,7 +137,7 @@ export function SlideCanvas({ state, compact = false, showLogoMark = true }) {
           )}
         </div>
       ) : (
-        <div class="lbw-slide-text" key={s.seq}>
+        <div ref={fitRef} class="lbw-slide-text" key={s.seq}>
           {(s.lines || []).length ? (
             (s.lines || []).map((l, i) => (
               <div key={i} class="lbw-line-pair">

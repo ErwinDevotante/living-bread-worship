@@ -72,7 +72,15 @@ export function cleanChart(raw) {
     if (!isChordLine(l) && /[-–—>,]/.test(t)) { const s = t.replace(/\s*(?:->|[-–—>,])\s*/g, ' '); if (isChordLine(s) && s.split(' ').length > 1) return [s]; }
     if (isChordLine(l) || inline(l)) return [l.replace(/\[\s*([^\]]+?)\s*\]/g, '[$1]')];
     const h = HEADING.exec(l);
-    if (h) { const rest = h[2].trim(), words = rest.replace(/\s*(?:->|[-–—>,])\s*/g, ' ').trim(); if (!rest) return ['', `[${nice(h[1].replace(/[()]/g, ' '))}]`]; if (isChordLine(words) || inline(rest)) return ['', `[${nice(h[1].replace(/[()]/g, ' '))}]`, words]; if (/^\s*[\[(]/.test(l) && /^x?\d+x?[)\]]?$/i.test(rest)) return ['', `[${nice(h[1])} ${rest.replace(/[)\]]/g, '')}]`]; }
+    if (h) {
+      const rest = h[2].trim(), words = rest.replace(/\s*(?:->|[-–—>,])\s*/g, ' ').trim();
+      if (!rest) return ['', `[${nice(h[1].replace(/[()]/g, ' '))}]`];
+      if (isChordLine(words) || inline(rest)) return ['', `[${nice(h[1].replace(/[()]/g, ' '))}]`, words];
+      if (/^\s*[\[(]/.test(l) && /^x?\d+x?[)\]]?$/i.test(rest)) return ['', `[${nice(h[1])} ${rest.replace(/[)\]]/g, '')}]`];
+      if (/^(?:full\s*band|bass\s*only|drums?|keys?|piano|guitar|acoustic|soft(?:ly)?|build(?:ing)?|all\s*in|vocals?\s*only|instr)/i.test(rest)) {
+        return ['', `[${nice(h[1].replace(/[()]/g, ' '))}]`, `@all: ${nice(rest.replace(/[()[\]]/g, ''))}`];
+      }
+    }
     return [l];
   });
 

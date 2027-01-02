@@ -23,13 +23,15 @@ export function rootOf(k) {
 
 export function formatSetlistChat(set, origin = (globalThis.location?.origin || '')) {
   const items = set?.items || [];
+  const dateText = set?.dateLabel || set?.date || '';
   const lines = [
     `*${set?.title || 'Worship Setlist'}*`,
-    set?.date ? `📅 ${set.date}` : '',
+    dateText ? `📅 ${dateText}` : '',
     '',
     ...items.map((i, idx) => {
-      const meta = [i.key && `Key: ${i.key}`, i.bpm && `${i.bpm} BPM`, i.leads && `Lead: ${i.leads}`].filter(Boolean).join(' · ');
-      return `${idx + 1}. ${i.title}${meta ? ` (${meta})` : ''}`;
+      const meta = [i.artist, i.key && `Key: ${i.key}`, i.bpm && `${i.bpm} BPM`, i.leads && `Lead: ${i.leads}`].filter(Boolean).join(' · ');
+      const note = i.note ? ` — ${i.note}` : '';
+      return `${idx + 1}. ${i.title}${meta ? ` (${meta})` : ''}${note}`;
     }),
   ];
   const roster = set?.roster || [];
@@ -49,7 +51,51 @@ export function normTitle(t) {
     .trim();
 }
 
-export function findDuplicates(songs = []) {
+export function songCompleteness(s, usageCount = 0) {
+  const chart = String(s?.chart || '').trim();
+  const chartChars = chart.length;
+  const sectionsCount = (chart.match(/^\[[^\]]+\]/gm) || []).length;
+  const chordCount = (chart.match(/\[[A-G][#b]?[^\]]*\]|\b[A-G][#b]?(?:m|maj|min|sus|dim|aug|add)?\d*(?:\/[A-G][#b]?)?\b/g) || []).length;
+  const hasTrack = Boolean(s?.trackId);
+  const hasKey = Boolean(s?.key);
+  const hasBpm = Number(s?.bpm) > 0;
+  const hasArtist = Boolean(String(s?.artist || '').trim());
+  const hasYoutube = Boolean(String(s?.youtube || '').trim());
+  const updatedAt = Number(s?.updatedAt || s?.createdAt || 0);
+  let score = 0;
+  if (chartChars >= 120) score += 40;
+  else if (chartChars > 0) score += 16;
+  score += Math.min(20, Math.round(chartChars / 60));
+  score += Math.min(12, sectionsCount * 3);
+  if (chordCount >= 4) score += 14;
+  if (hasTrack) score += 28;
+  if (hasKey) score += 8;
+  if (hasBpm) score += 6;
+  if (hasArtist) score += 6;
+  if (hasYoutube) score += 5;
+  score += Math.min(5, usageCount) * 6;
+  return {
+    score,
+    chartChars,
+    sectionsCount,
+    chordCount,
+    hasTrack,
+    hasKey,
+    hasBpm,
+    hasArtist,
+    hasYoutube,
+    usageCount,
+    updatedAt,
+  };
+}
+
+export function findDuplicates(songs = [], sets = []) {
+  const usage = {};
+  for (const st of sets || []) {
+    for (const it of st?.items || []) {
+      if (it?.songId) usage[it.songId] = (usage[it.songId] || 0) + 1;
+    }
+  }
   const groups = new Map();
   for (const s of songs) {
     const key = normTitle(s.title);
@@ -57,7 +103,69 @@ export function findDuplicates(songs = []) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
   }
-  return [...groups.values()].filter(g => g.length > 1);
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const maxTs = Math.max(...list.map(x => Number(x.updatedAt || x.createdAt || 0)), 0);
+    const minTs = Math.min(...list.map(x => Number(x.updatedAt || x.createdAt || 0)), maxTs);
+    const scored = list.map(s => {
+      const stats = songCompleteness(s, usage[s.id] || 0);
+      const recency = maxTs > minTs ? Math.round(((stats.updatedAt - minTs) / (maxTs - minTs)) * 12) : 0;
+      return { ...s, _stats: stats, _score: stats.score + recency };
+    });
+    scored.sort((a, b) => b._score - a._score || (b._stats.updatedAt - a._stats.updatedAt));
+    scored.forEach((s, idx) => { s._recommended = idx === 0; });
+    out.push(scored);
+  }
+  return out;
+}
+
+export function findDuplicateSetlists(sets = []) {
+  const list = [...(sets || [])];
+  const n = list.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const unite = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; };
+  const songIds = s => new Set((s.items || []).map(i => i.songId || normTitle(i.title)).filter(Boolean));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const a = list[i], b = list[j];
+      const ta = normTitle(a.title), tb = normTitle(b.title);
+      if (ta && ta === tb) { unite(i, j); continue; }
+      if (a.date && a.date === b.date) {
+        const sa = songIds(a), sb = songIds(b);
+        if (sa.size >= 2 && sb.size >= 2) {
+          let inter = 0;
+          for (const x of sa) if (sb.has(x)) inter++;
+          const ratio = inter / Math.max(sa.size, sb.size);
+          if (ratio >= 0.7) unite(i, j);
+        }
+      }
+    }
+  }
+  const buckets = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    if (!buckets.has(r)) buckets.set(r, []);
+    buckets.get(r).push(list[i]);
+  }
+  const groups = [];
+  for (const g of buckets.values()) {
+    if (g.length < 2) continue;
+    const maxTs = Math.max(...g.map(x => Number(x.updatedAt || x.createdAt || 0)), 0);
+    const scored = g.map(st => {
+      const itemsCount = (st.items || []).length;
+      const chartedCount = (st.items || []).filter(it => (it.chart || '').trim().length > 20).length;
+      const updatedAt = Number(st.updatedAt || st.createdAt || 0);
+      const recencyBonus = updatedAt === maxTs && maxTs > 0 ? 10 : 0;
+      const score = itemsCount * 12 + chartedCount * 5 + (st.date ? 8 : 0) + recencyBonus;
+      return { ...st, _score: score, _stats: { itemsCount, chartedCount, hasDate: Boolean(st.date), updatedAt } };
+    });
+    scored.sort((a, b) => b._score - a._score || (b._stats.updatedAt - a._stats.updatedAt));
+    scored.forEach((s, idx) => { s._recommended = idx === 0; });
+    groups.push(scored);
+  }
+  return groups;
 }
 
 // Suggest a simple pivot chord bridging keyA -> keyB (e.g. V of keyB or common relative chord).
@@ -139,13 +247,48 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'extraChordSites',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'extraChordSites', 'chordDirectories',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];
   return clean;
 }
 
+export const DEFAULT_CHORD_DIRECTORIES = [
+  { id: 'ug', label: 'Ultimate Guitar', domain: 'ultimate-guitar.com', enabled: true },
+  { id: 'gt', label: 'GuitareTab', domain: 'guitaretab.com', enabled: true },
+  { id: 'wc', label: 'WorshipChords', domain: 'worshipchords.com', enabled: true },
+  { id: 'ch', label: 'Chordie', domain: 'chordie.com', enabled: true },
+  { id: 'pc', label: 'PraiseCharts', domain: 'praisecharts.com', enabled: true },
+  { id: 'tpw', label: 'Tagalog Praise & Worship', domain: 'tagalogworshipchords.blogspot.com', enabled: true },
+];
+
+export function normalizeDomain(raw = '') {
+  return String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+}
+
+export function getChordDirectories(p = {}) {
+  const base = Array.isArray(p?.chordDirectories)
+    ? p.chordDirectories
+        .map((d, i) => ({
+          id: String(d?.id || `dir-${i}`),
+          label: String(d?.label || d?.domain || '').trim(),
+          domain: normalizeDomain(d?.domain || ''),
+          enabled: d?.enabled !== false,
+        }))
+        .filter(d => d.domain && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d.domain))
+    : DEFAULT_CHORD_DIRECTORIES.map(d => ({ ...d }));
+  const seen = new Set(base.map(d => d.domain));
+  for (const dom of parseChordSites(p?.extraChordSites || '')) {
+    const clean = normalizeDomain(dom);
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      const short = clean.replace(/^www\./, '').split('.')[0];
+      base.push({ id: `extra-${clean}`, label: short.charAt(0).toUpperCase() + short.slice(1), domain: clean, enabled: true });
+    }
+  }
+  return base;
+}
 
 export function parseChordSites(raw = '') {
   return String(raw || '')
@@ -181,8 +324,16 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '2.0.0';
 export const APP_CHANGELOG = [
+  ['v2.0.0', 'UVR-speed stems, organic pads, Tech Booth overhaul, chord scraper & YouTube M4A', [
+    'Upgraded stem splitter with UVR MDX-Net 2-stem speed, mobile Phone AI with automatic Phone Lite fallback, Speed vs Quality overlap selector, deferred lyric timing, and optional Cloud GPU proxy',
+    'Redesigned organic multi-LFO sanctuary drone pads with stereo chorus and smooth S-curve key/swell transitions',
+    'Overhauled Live Song View: Leader/Super Admin-only Pads & Mixer, unified toggleable Stage & Team Cues, inline chord popovers, and two-way Stage ↔ Booth whispers',
+    'Overhauled Tech Booth (/booth) to a zero-scroll church-themed 100dvh console with fixed slide cards, auto-fitting projector text, smarter chord-from-lyric separation, and HDMI-splitter-safe whisper privacy',
+    'Auto-enrolled all registered church members into the worship team, streamlined Setlist shortcuts & exports, added Smart Title Case for artists, and removed Get started onboarding clutter',
+    'Added automatic Chord Directories scanner & 1-click chart auto-fill with editable directories in Preferences, YouTube search & 128 kbps M4A audio capture, and detailed Duplicate Song & Setlist comparisons',
+  ]],
   ['v1.9.0', 'Tech Booth, OBS lower-third, Phone QR remote, XML Bible & stage whispers', [
     'Added dedicated Tech Booth console (/booth), zero-UI fullscreen projector display (/show), transparent OBS lower-third overlay (/obs), and PIN-protected Phone QR remote (/remote)',
     'Added offline-first local syncing, desktop app install support with automatic second-screen detection, PDF slide playback, countdown timers, announcements, and PowerPoint handoff cues',

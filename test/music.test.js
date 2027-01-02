@@ -16,8 +16,8 @@ test('writes Nashville numbers', () => {
   assert.equal(M.toNumber('Em', 'Em'), '6m');
 });
 test('tells chords from words', () => {
-  for (const l of ['G  C  D/F#', '| Am7 | Bbmaj7 |', 'Csus4 (G) x2']) assert.ok(M.isChordLine(l), l);
-  for (const l of ['Go Down Again', 'Add more bass', 'A long road']) assert.ok(!M.isChordLine(l), l);
+  for (const l of ['G  C  D/F#', '| Am7 | Bbmaj7 |', 'Csus4 (G) x2', '( A - Asus - A )', 'E/G#m', '(A - E/G# - F#m)']) assert.ok(M.isChordLine(l), l);
+  for (const l of ['Go Down Again', 'Add more bass', 'A long road', 'May bagong awit ng pagpupuri (Sa\'yo)']) assert.ok(!M.isChordLine(l), l);
 });
 test('reads chords above words, ChordPro and cues', () => {
   const c = M.parseChart('{title: Test}\n{key: G}\n[Verse 1]\nG     C\nHello there\n[Chorus]\n[G]One [D/F#]two\n@drums: half time');

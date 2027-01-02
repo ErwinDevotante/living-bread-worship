@@ -145,7 +145,7 @@ service cloud.firestore {
         || resource.data.ownerId == me()
         || joining('teams', id)
         || leaving()
-        || (id == 'main' && changed().hasOnly(['memberIds', 'members']))
+        || (id == 'main' && changed().hasOnly(['memberIds', 'members', 'updatedAt']))
       );
 
       function boss() { return isSuperAdmin() || (signedIn() && get(/databases/$(db)/documents/teams/$(id)).data.ownerId == me()); }

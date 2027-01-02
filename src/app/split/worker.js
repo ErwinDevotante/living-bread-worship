@@ -2,6 +2,7 @@
 import { createMp3Encoder } from 'wasm-media-encoders';
 import { BINS, FRAMES, RATE, SEG, forward, separate, unpack } from './dsp.js';
 import { istft, stft } from './roformer.js';
+import { mdxSplitChunk, mdxStft } from './mdx.js';
 import { separateLite } from './lite.js';
 import { download } from './download.js';
 
@@ -12,12 +13,13 @@ const manifest = async url => {
   return r.json();
 };
 const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = () => isIOS() || /Android|Mobi/i.test(navigator.userAgent || '');
 
 async function start(id, force) {
   const m = await manifest(`/model/${id}.json`);
   let data = await download(m, (at, saved) => say({ step: 'model', at, saved, size: m.size }));
   say({ step: 'warm' });
-  const ios = isIOS();
+  const ios = isIOS(), mob = isMobile();
   const gpu = !ios && force !== 'wasm' && navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
   if (m.gpu && !gpu && force !== 'wasm-test') throw Object.assign(new Error('no graphics'), { fallback: true });
   for (const how of gpu ? (m.gpu ? ['webgpu'] : ['webgpu', 'wasm']) : ['wasm']) {
@@ -26,18 +28,28 @@ async function start(id, force) {
       const engine = await manifest(`/ort/${how}.json`);
       ort.env.wasm.wasmBinary = (await download(engine)).buffer;
       ort.env.wasm.wasmPaths = { mjs: engine.mjs };
-      // iOS Safari caps per-tab memory aggressively; multi-threaded WASM workers multiply peak RAM and trigger tab reloads.
+      // iOS Safari caps per-tab RAM tightly; keep single-threaded there, use multi-core WASM elsewhere when crossOriginIsolated.
       ort.env.wasm.numThreads = (!ios && self.crossOriginIsolated) ? Math.min(4, Math.max(1, navigator.hardwareConcurrency || 2)) : 1;
       if (ios) ort.env.wasm.proxy = false;
       const opts = {
         executionProviders: [how],
-        ...(ios || m.light ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'basic' } : {}),
+        ...(mob || m.light ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'basic' } : {}),
       };
       const session = await ort.InferenceSession.create(data, opts);
       // Free the raw model buffer immediately so peak RAM drops before inference starts.
       data = null;
       const tensor = (d, dims) => new ort.Tensor('float32', d, dims);
-      const run = m.kind === 'roformer' ? async (l, r) => {
+      const mdxCfg = m.kind === 'mdx' ? { nFft: m.nFft || 6144, hop: m.hop || 1024, dimF: m.dimF || 2048, dimT: m.dimT || 256 } : null;
+      const run = m.kind === 'mdx' ? async (l, r) => {
+        const spec = mdxStft(l, r, mdxCfg);
+        const dims = [1, 4, mdxCfg.dimF, mdxCfg.dimT];
+        const out = await session.run({ [session.inputNames[0]]: tensor(spec, dims) });
+        const outTensor = out[session.outputNames[0]];
+        const outData = await outTensor.getData();
+        const res = mdxSplitChunk(l, r, outData, mdxCfg);
+        outTensor.dispose();
+        return res;
+      } : m.kind === 'roformer' ? async (l, r) => {
         const s = stft(l, r), dims = [1, 2, 1025, s.T], out = await session.run({ spec_real: tensor(s.real, dims), spec_imag: tensor(s.imag, dims) });
         const re = await out.out_spec_real.getData(), im = await out.out_spec_imag.getData();
         const res = m.parts.map((_, p) => istft(re, im, p * 2 * 1025 * s.T, l.length));
@@ -52,12 +64,6 @@ async function start(id, force) {
         out.forEach(t => t.dispose());
         return res;
       };
-      // Skip the extra full-chunk noise pass on iOS to save time and avoid peak memory spikes.
-      if (!ios) {
-        const noise = () => new Float32Array(m.chunk).map(() => Math.random() - 0.5), test = await run(noise(), noise());
-        let loud = 0; for (const p of test) for (let i = 0; i < m.chunk; i += 997) loud += Math.abs(p.l[i]);
-        if (!Number.isFinite(loud) || loud < 1e-3) throw new Error('bad output');
-      }
       say({ step: 'ready', how, threads: ort.env.wasm.numThreads });
       return { ...m, run, release: () => session.release() };
     } catch (e) {
@@ -92,7 +98,7 @@ async function runLite(L, R, sampleRate = RATE) {
   return Object.fromEntries(parts.map((n, i) => [n, new Blob([...enc[i].out, enc[i].e.finalize().slice()], { type: 'audio/mpeg' })]));
 }
 
-onmessage = async ({ data: { L, R, sampleRate = RATE, model, force, fast } }) => {
+onmessage = async ({ data: { L, R, sampleRate = RATE, model, force, fast, overlap = 0.25 } }) => {
   try {
     if (model === 'lite') {
       const files = await runLite(L, R, sampleRate);
@@ -108,7 +114,7 @@ onmessage = async ({ data: { L, R, sampleRate = RATE, model, force, fast } }) =>
       enc.push({ e, out: [] });
     }
     await separate({
-      L, R, parts: s.parts.length, chunk: s.chunk, normalize: s.kind !== 'roformer', run: s.run,
+      L, R, parts: s.parts.length, chunk: s.chunk, overlap, normalize: s.kind === 'demucs', run: s.run,
       onBlock: (p, l, r) => {
         const { e, out } = enc[p];
         for (let i = 0; i < l.length; i += 44100) {

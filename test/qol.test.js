@@ -11,6 +11,9 @@ import {
   validatePrefsBackup,
   parseChordSites,
   generateMinimalThumb,
+  findDuplicateSetlists,
+  getChordDirectories,
+  APP_VERSION,
 } from '../src/app/qol-utils.js';
 
 test('formatSetlistChat includes title, date, songs, roster, and link', () => {
@@ -39,6 +42,35 @@ test('findDuplicates groups matching normalized titles ignoring parentheticals',
   ]);
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0].map(s => s.id), ['1', '2']);
+});
+
+test('findDuplicates recommends the most complete and recent copy', () => {
+  const groups = findDuplicates([
+    { id: 'thin', title: 'Goodness of God', chart: '', updatedAt: 100 },
+    { id: 'rich', title: 'Goodness of God', artist: 'Bethel Music', key: 'A', bpm: 63, trackId: 'tr-1', chart: '[Verse 1]\nA D\nI love You Lord, for Your mercy never fails me all my days I have been held in Your hands from the moment I wake up.', updatedAt: 200 },
+  ], [{ id: 's1', items: [{ songId: 'rich' }] }]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0][0].id, 'rich');
+  assert.equal(groups[0][0]._recommended, true);
+  assert.equal(groups[0][1]._recommended, false);
+});
+
+test('findDuplicateSetlists detects matching names and overlapping same-day setlists', () => {
+  const groups = findDuplicateSetlists([
+    { id: 'a', title: 'Sunday Worship', date: '2027-01-10', items: [{ songId: 's1', chart: 'x'.repeat(40) }] },
+    { id: 'b', title: 'sunday worship', date: '2027-01-10', items: [{ songId: 's1', chart: 'x'.repeat(40) }, { songId: 's2', chart: 'y'.repeat(40) }] },
+    { id: 'c', title: 'Youth Night', date: '2027-01-15', items: [{ songId: 's9' }] },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0][0].id, 'b');
+  assert.equal(groups[0][0]._recommended, true);
+});
+
+test('getChordDirectories returns editable defaults merged with legacy extras and APP_VERSION is 2.0.0', () => {
+  const dirs = getChordDirectories({ extraChordSites: 'songselect.ccli.com' });
+  assert.ok(dirs.some(d => d.domain === 'ultimate-guitar.com'));
+  assert.ok(dirs.some(d => d.domain === 'songselect.ccli.com'));
+  assert.equal(APP_VERSION, '2.0.0');
 });
 
 test('pivotChord handles identical, step, fifth, and distant keys', () => {

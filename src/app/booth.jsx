@@ -102,16 +102,17 @@ export function BoothPage({ id }) {
   const [bgImage, setBgImage] = useState('');
   const [autoLaunch, setAutoLaunch] = useState(() => localStorage.getItem('livingbread:booth:autolaunch') === '1');
 
-  // Dock & modals
-  const [dockTab, setDockTab] = useState('songs'); // songs | scripture | pdf | bg
+  // Left workspace tabs & modals
+  const [leftTab, setLeftTab] = useState('queue'); // queue | songs | scripture | pdf | bg
   const [songQ, setSongQ] = useState('');
   const [quickRef, setQuickRef] = useState('');
   const [quickErr, setQuickErr] = useState('');
   const quickRefInput = useRef();
 
   const [addModal, setAddModal] = useState(null); // null | 'announce' | 'countdown' | 'ppt'
-  const [whisperOpen, setWhisperOpen] = useState(false);
   const [whisperText, setWhisperText] = useState('');
+  const [sentWhisper, setSentWhisper] = useState('');
+  const [memberWhisper, setMemberWhisper] = useState(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [remotePin] = useState(() => getOrCreatePin(id));
 
@@ -120,10 +121,11 @@ export function BoothPage({ id }) {
   const [screenInfo, setScreenInfo] = useState({ supported: false, isExtended: false, permission: 'prompt', screens: [], external: null });
   const [projOpen, setProjOpen] = useState(() => isProjectorOpen());
 
-  // Soft stage hint (decoupled from booth slides!)
+  // Soft stage hint & incoming whisper (decoupled from booth slides!)
   const [stageCue, setStageCue] = useState(null);
   const [stageSongHint, setStageSongHint] = useState(null);
   const lastRemoteCmd = useRef(0);
+  const lastMemberWhisper = useRef(0);
 
   // Local XML Bible state
   const [bibles, setBibles] = useState([]);
@@ -428,10 +430,21 @@ export function BoothPage({ id }) {
     setSlideIdx(sec.firstSlideIdx);
   };
 
-  // Listen to incoming stage cues & remote commands (local BroadcastChannel + SSE relay)
+  // Listen to incoming stage cues, member whispers & remote commands (local BroadcastChannel + SSE relay)
   const cmdRef = useRef();
   cmdRef.current = msg => {
-    if (!msg || msg.stamp === lastRemoteCmd.current) return;
+    if (!msg) return;
+    if (msg.type === 'whisper' && msg.direction === 'to-booth') {
+      const ts = Number(msg.whisperStamp || msg.stamp || Date.now());
+      if (ts <= lastMemberWhisper.current) return;
+      lastMemberWhisper.current = ts;
+      const txt = String(msg.whisper ?? msg.value ?? '').trim();
+      if (txt) {
+        setMemberWhisper({ text: txt, from: msg.whisperFrom || msg.from || 'Member', at: ts });
+      }
+      return;
+    }
+    if (msg.stamp === lastRemoteCmd.current) return;
     if (msg.type === 'cmd') {
       lastRemoteCmd.current = msg.stamp || Date.now();
       if (msg.cmd === 'next') stepSlide(1);
@@ -449,11 +462,15 @@ export function BoothPage({ id }) {
     return () => { offChan(); offRelay(); };
   }, [id]);
 
-  // Listen to Firestore soft stage cues & song queue suggestions (NEVER yanks slides automatically!)
+  // Listen to Firestore soft stage cues, member whispers & song queue suggestions (NEVER yanks slides automatically!)
   useEffect(() => {
     if (!cloudLive) return;
     if (cloudLive.cue && cloudLive.cueStamp && Date.now() - cloudLive.cueStamp < 12000) {
       setStageCue({ text: cloudLive.cue, from: cloudLive.name || 'Stage', at: cloudLive.cueStamp });
+    }
+    if (cloudLive.memberWhisper && cloudLive.memberWhisperStamp && cloudLive.memberWhisperStamp > lastMemberWhisper.current && Date.now() - cloudLive.memberWhisperStamp < 180000) {
+      lastMemberWhisper.current = cloudLive.memberWhisperStamp;
+      setMemberWhisper({ text: cloudLive.memberWhisper, from: cloudLive.memberWhisperFrom || 'Stage', at: cloudLive.memberWhisperStamp });
     }
     if (cloudLive.active && cloudLive.itemId && cloudLive.itemId !== activeItem?.id) {
       const hit = ros.find(r => r.id === cloudLive.itemId);
@@ -464,12 +481,12 @@ export function BoothPage({ id }) {
         cmdRef.current({ type: 'cmd', ...cloudLive.remoteCmd });
       }
     }
-  }, [cloudLive?.cueStamp, cloudLive?.itemId, cloudLive?.remoteCmd?.stamp, ros.length]);
+  }, [cloudLive?.cueStamp, cloudLive?.memberWhisperStamp, cloudLive?.itemId, cloudLive?.remoteCmd?.stamp, ros.length]);
 
   // Keyboard shortcuts (ignored while typing inside inputs!)
   const keyRef = useRef();
   keyRef.current = e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || addModal || whisperOpen || qrOpen) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || addModal || qrOpen) return;
     if (e.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if (e.key === '/') { e.preventDefault(); quickRefInput.current?.focus(); return; }
     if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); stepSlide(1); }
@@ -489,8 +506,8 @@ export function BoothPage({ id }) {
     e.preventDefault();
     setQuickErr('');
     if (!activeBible) {
-      setQuickErr('Import your Tagalog XML Bible first in the Scripture tab.');
-      setDockTab('scripture');
+      setQuickErr('Import your Tagalog XML Bible first in the Bible tab.');
+      setLeftTab('scripture');
       return;
     }
     const parsed = parseBibleRef(quickRef);
@@ -668,13 +685,21 @@ export function BoothPage({ id }) {
     return (allSongs || []).filter(s => !q || `${s.title} ${s.artist || ''} ${s.key || ''}`.toLowerCase().includes(q)).slice(0, 30);
   }, [allSongs, songQ]);
 
+  const pushStageWhisper = txt => {
+    const clean = String(txt || '').trim();
+    sendStageWhisper(id, clean, 'Booth');
+    setSentWhisper(clean);
+    if (clean) toast(`Sent to members: "${clean}"`);
+    else toast('Cleared stage whisper');
+  };
+
   const remoteUrl = `${location.origin}/remote/${id}?pin=${remotePin}`;
 
   if (set === undefined) return <div class="lbw-booth"><Loading /></div>;
 
   return (
     <div class="lbw-booth">
-      {/* 3-Zone Top Bar */}
+      {/* Top Broadcast Bar */}
       <header class="lbw-booth-top">
         <div class="lbw-bt-left">
           <button type="button" class="lbw-btn-ghost" onClick={() => go('/setlists/' + id)}>
@@ -686,12 +711,20 @@ export function BoothPage({ id }) {
 
         <div class="lbw-bt-mid">
           <span class={'lbw-status-txt' + (screenInfo.isExtended ? ' ok' : ' warn')}>
-            {screenInfo.isExtended ? `${screenInfo.screens.length || 2} Displays · Extended` : '1 Display · Single'}
+            {screenInfo.isExtended ? `${screenInfo.screens.length || 2} Displays · Extended` : '1 Display'}
           </span>
           <span class="lbw-bt-sep" aria-hidden="true">·</span>
           <span class={'lbw-status-txt' + (projOpen ? ' ok' : '')}>
             {projOpen ? 'Projector Live' : 'Projector Closed'}
           </span>
+          {memberWhisper && (
+            <>
+              <span class="lbw-bt-sep" aria-hidden="true">·</span>
+              <button type="button" class="lbw-cue-inline" onClick={() => setMemberWhisper(null)} title="Dismiss incoming message from member">
+                From {memberWhisper.from}: {memberWhisper.text} ×
+              </button>
+            </>
+          )}
           {stageCue && (
             <>
               <span class="lbw-bt-sep" aria-hidden="true">·</span>
@@ -703,7 +736,6 @@ export function BoothPage({ id }) {
         </div>
 
         <div class="lbw-bt-right">
-          <button type="button" class="lbw-btn-ghost" onClick={() => setWhisperOpen(true)}>Whisper</button>
           <button type="button" class="lbw-btn-ghost" onClick={() => setQrOpen(true)}>QR Remote</button>
           <button type="button" class="lbw-btn-ghost" onClick={() => copyObsUrl(obsMode)}>OBS Link</button>
           {installReady && (
@@ -733,7 +765,7 @@ export function BoothPage({ id }) {
           <input
             ref={quickRefInput}
             type="text"
-            placeholder="Quick Bible (press /): e.g. Juan 3:16-18 or Awit 23:1, then Enter"
+            placeholder="Quick Bible (/): Juan 3:16-18 or Awit 23:1, then Enter"
             value={quickRef}
             onInput={e => { setQuickRef(e.target.value); setQuickErr(''); }}
           />
@@ -744,45 +776,215 @@ export function BoothPage({ id }) {
         </button>
         <label class="lbw-auto-lbl" title="Auto-open projector fullscreen on Display 2 when opening Booth">
           <input type="checkbox" checked={autoLaunch} onChange={e => setAutoLaunch(e.target.checked)} />
-          <span>Auto-launch Display 2</span>
+          <span>Auto Display 2</span>
         </label>
         {quickErr && <span class="lbw-quick-err">{quickErr}</span>}
       </form>
 
-      {/* Main 3-Column Console */}
+      {/* Single-Viewport 3-Column Console */}
       <div class="lbw-booth-grid">
-        {/* Left: Run-of-Show */}
-        <aside class="lbw-panel lbw-ros">
-          <div class="lbw-panel-head">
-            <h3>Run of Show</h3>
-            <div class="row tight">
-              <button type="button" class="lbw-mini-btn" title="Add announcement" onClick={() => setAddModal('announce')}>+ Note</button>
-              <button type="button" class="lbw-mini-btn" title="Add countdown" onClick={() => setAddModal('countdown')}>+ Timer</button>
-              <button type="button" class="lbw-mini-btn" title="Add PowerPoint handoff cue" onClick={() => setAddModal('ppt')}>+ PPT</button>
-            </div>
-          </div>
-          <ol class="lbw-ros-list">
-            {ros.length === 0 && <li class="lbw-empty-line">No items yet. Add songs below.</li>}
-            {ros.map((item, idx) => (
-              <li key={item.id} class={'lbw-ros-item' + (item.id === activeItem?.id ? ' active' : '')}>
-                <button type="button" class="lbw-ros-btn" onClick={() => selectItem(item.id)}>
-                  <span class="lbw-ros-num">{String(idx + 1).padStart(2, '0')}</span>
-                  <span class="lbw-ros-meta">
-                    <b>{item.title}</b>
-                    <small>{item.kind === 'ppt_handoff' ? 'PPT Handoff · hides OBS' : item.kind === 'pdf' ? `PDF · ${item.pages?.length || 0} slides` : item.kind === 'scripture' ? 'Scripture' : item.kind === 'countdown' ? 'Countdown' : item.kind === 'announcement' ? 'Announcement' : [item.key, item.artist].filter(Boolean).join(' · ') || 'Song'}</small>
-                  </span>
-                </button>
-                <div class="lbw-ros-acts">
-                  <button type="button" aria-label="Move up" disabled={idx === 0} onClick={() => moveRos(idx, -1)}>↑</button>
-                  <button type="button" aria-label="Move down" disabled={idx === ros.length - 1} onClick={() => moveRos(idx, 1)}>↓</button>
-                  <button type="button" aria-label="Remove" onClick={() => removeRos(item.id)}>×</button>
-                </div>
-              </li>
+        {/* Left: Tabbed Run-of-Show & Instant Library */}
+        <aside class="lbw-panel lbw-left-panel">
+          <div class="lbw-left-tabs" role="tablist" aria-label="Booth Library">
+            {[
+              ['queue', 'Queue'],
+              ['songs', 'Songs'],
+              ['scripture', 'Bible'],
+              ['pdf', 'PDF'],
+              ['bg', 'BG'],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={leftTab === k ? 'true' : 'false'}
+                class={leftTab === k ? 'on' : ''}
+                onClick={() => setLeftTab(k)}
+              >
+                {lbl}
+              </button>
             ))}
-          </ol>
+          </div>
+
+          <div class="lbw-left-body">
+            {leftTab === 'queue' && (
+              <>
+                <div class="lbw-panel-head">
+                  <h3>Run of Show</h3>
+                  <div class="row tight">
+                    <button type="button" class="lbw-mini-btn" title="Add announcement" onClick={() => setAddModal('announce')}>+ Note</button>
+                    <button type="button" class="lbw-mini-btn" title="Add countdown" onClick={() => setAddModal('countdown')}>+ Timer</button>
+                    <button type="button" class="lbw-mini-btn" title="Add PowerPoint handoff cue" onClick={() => setAddModal('ppt')}>+ PPT</button>
+                  </div>
+                </div>
+                <ol class="lbw-ros-list">
+                  {ros.length === 0 && <li class="lbw-empty-line">No items yet. Add from Songs, Bible, or PDF tabs.</li>}
+                  {ros.map((item, idx) => (
+                    <li key={item.id} class={'lbw-ros-item' + (item.id === activeItem?.id ? ' active' : '')}>
+                      <button type="button" class="lbw-ros-btn" onClick={() => selectItem(item.id)}>
+                        <span class="lbw-ros-num">{String(idx + 1).padStart(2, '0')}</span>
+                        <span class="lbw-ros-meta">
+                          <b>{item.title}</b>
+                          <small>{item.kind === 'ppt_handoff' ? 'PPT Handoff · hides OBS' : item.kind === 'pdf' ? `PDF · ${item.pages?.length || 0} slides` : item.kind === 'scripture' ? 'Scripture' : item.kind === 'countdown' ? 'Countdown' : item.kind === 'announcement' ? 'Announcement' : [item.key, item.artist].filter(Boolean).join(' · ') || 'Song'}</small>
+                        </span>
+                      </button>
+                      <div class="lbw-ros-acts">
+                        <button type="button" aria-label="Move up" disabled={idx === 0} onClick={() => moveRos(idx, -1)}>↑</button>
+                        <button type="button" aria-label="Move down" disabled={idx === ros.length - 1} onClick={() => moveRos(idx, 1)}>↓</button>
+                        <button type="button" aria-label="Remove" onClick={() => removeRos(item.id)}>×</button>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+
+            {leftTab === 'songs' && (
+              <div class="lbw-tab-stack">
+                <input type="search" class="lbw-input" placeholder="Find song in church library…" value={songQ} onInput={e => setSongQ(e.target.value)} />
+                <div class="lbw-chip-list">
+                  {filteredSongs.map(s => (
+                    <button key={s.id} type="button" class="lbw-song-chip" onClick={() => addSpontaneousSong(s)}>
+                      <b>{s.title}</b>
+                      <span>{[s.key && `Key ${s.key}`, s.artist].filter(Boolean).join(' · ') || 'Church Library'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {leftTab === 'scripture' && (
+              <div class="lbw-tab-stack">
+                <div class="lbw-bible-bar">
+                  <label class="lbw-upload-btn">
+                    <input type="file" accept=".xml,text/xml,application/xml" hidden onChange={handleImportXml} />
+                    <span>{bibleBusy ? 'Importing…' : 'Import XML'}</span>
+                  </label>
+                  {bibles.length > 0 && (
+                    <>
+                      <select class="lbw-input" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)}>
+                        {bibles.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                      </select>
+                      <button type="button" class="lbw-btn-ghost danger" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed from this device'); }}>Remove</button>
+                    </>
+                  )}
+                </div>
+
+                {bibleBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(bibleProg * 100)}%` }} /><span>{bibleBusy}</span></div>}
+
+                {!activeBible ? (
+                  <p class="lbw-note">Import your Tagalog 2012 XML file (Magandang Balita Biblia). Stored locally in this browser for instant offline access.</p>
+                ) : (
+                  <div class="lbw-bible-grid">
+                    <div class="lbw-bible-pick">
+                      <select class="lbw-input" value={bookNum} onChange={e => { setBookNum(Number(e.target.value)); setChapNum(1); setVerseStart(1); setVerseEnd(1); }}>
+                        {(activeBible.books || []).map(b => <option key={b.number} value={b.number}>{b.name}{b.en && b.en !== b.name ? ` (${b.en})` : ''}</option>)}
+                      </select>
+                      <select class="lbw-input narrow" value={chapNum} onChange={e => { setChapNum(Number(e.target.value)); setVerseStart(1); setVerseEnd(1); }}>
+                        {Array.from({ length: (activeBible.books || []).find(b => b.number === bookNum)?.chapters || 1 }, (_, i) => i + 1).map(c => <option key={c} value={c}>Ch.{c}</option>)}
+                      </select>
+                      <input class="lbw-input tiny" type="number" min="1" value={verseStart} onInput={e => setVerseStart(Math.max(1, Number(e.target.value) || 1))} aria-label="Start verse" />
+                      <span>–</span>
+                      <input class="lbw-input tiny" type="number" min="1" value={verseEnd} onInput={e => setVerseEnd(Math.max(1, Number(e.target.value) || 1))} aria-label="End verse" />
+                    </div>
+                    <div class="row tight">
+                      <button type="button" class="lbw-btn-primary" style="flex:1" onClick={() => projectSelectedVerses(false)}>Show Live</button>
+                      <button type="button" class="lbw-btn-ghost" onClick={() => projectSelectedVerses(true)}>Queue</button>
+                    </div>
+
+                    <form class="row tight" onSubmit={async e => { e.preventDefault(); const hits = await searchBibleVerses(activeBible, bibleSearchQ); setBibleHits(hits); }}>
+                      <input class="lbw-input" type="search" placeholder="Search keyword (e.g. pag-ibig)…" value={bibleSearchQ} onInput={e => { setBibleSearchQ(e.target.value); if (!e.target.value) setBibleHits([]); }} />
+                      <button type="submit" class="lbw-btn-ghost">Find</button>
+                    </form>
+
+                    {bibleHits.length > 0 ? (
+                      <ul class="lbw-verse-list">
+                        {bibleHits.map(h => (
+                          <li key={h.ref}>
+                            <button type="button" onClick={() => {
+                              const item = { id: 'scr-' + uid(), kind: 'scripture', title: h.ref, verses: [{ n: h.n, text: h.text }], slides: buildScriptureSlides(h.ref, [{ n: h.n, text: h.text }], 128).map(s => ({ ...s, kind: 'scripture' })) };
+                              setRos(o => [...o, item]); selectItem(item.id);
+                            }}>
+                              <b>{h.ref}</b> <span>{h.text}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div class="lbw-verse-scroll">
+                        {(chapterData?.verses || []).map(v => {
+                          const sel = v.n >= Math.min(verseStart, verseEnd) && v.n <= Math.max(verseStart, verseEnd);
+                          return (
+                            <button
+                              key={v.n}
+                              type="button"
+                              class={'lbw-v-row' + (sel ? ' sel' : '')}
+                              onClick={e => {
+                                if (e.shiftKey) setVerseEnd(v.n);
+                                else { setVerseStart(v.n); setVerseEnd(v.n); }
+                              }}
+                            >
+                              <b>{v.n}</b> <span>{v.text}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {leftTab === 'pdf' && (
+              <div class="lbw-tab-stack">
+                <label class="lbw-upload-btn">
+                  <input type="file" accept="application/pdf,.pdf" hidden onChange={handleImportPdf} />
+                  <span>{pdfBusy ? 'Rendering…' : 'Import Exported PDF Slides'}</span>
+                </label>
+                {pdfBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(pdfProg * 100)}%` }} /><span>{pdfBusy}</span></div>}
+                <p class="lbw-note">Export PowerPoint or Canva decks as PDF to play slides straight inside the booth.</p>
+                <div class="lbw-chip-list">
+                  {pdfDecks.map(d => (
+                    <div key={d.id} class="lbw-song-chip row spread">
+                      <button type="button" class="plain" onClick={() => {
+                        const item = { id: 'pdfi-' + uid(), kind: 'pdf', title: d.title, deckId: d.id, pages: d.pages };
+                        setRos(o => [...o, item]); selectItem(item.id);
+                      }}>
+                        <b>{d.title}</b>
+                        <span>{d.pageCount} slides</span>
+                      </button>
+                      <button type="button" class="lbw-mini-x" aria-label="Delete PDF" onClick={async () => { await deletePdfDeck(d); setPdfDecks(await listPdfDecks()); }}>×</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {leftTab === 'bg' && (
+              <div class="lbw-bg-grid">
+                {BACKGROUNDS.map(b => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    class={'lbw-bg-tile' + (bg === b.id && !bgImage ? ' on' : '')}
+                    style={{ background: b.css }}
+                    onClick={() => { setBg(b.id); setBgImage(''); }}
+                  >
+                    <span>{b.label}</span>
+                    {b.type === 'motion' && <small>Calm motion</small>}
+                  </button>
+                ))}
+                <label class="lbw-bg-tile lbw-bg-upload">
+                  <input type="file" accept="image/*" hidden onChange={handleBgImage} />
+                  <span>Custom Image</span>
+                  <small>Local only</small>
+                </label>
+              </div>
+            )}
+          </div>
         </aside>
 
-        {/* Center: Previews + Section Jump Grid + Auto-Chunked Slides */}
+        {/* Center: Compact Live/Next Previews + Section Jump + Clipped Slides Grid */}
         <section class="lbw-panel lbw-center">
           <div class="lbw-previews">
             <div class={'lbw-preview-box' + (mode === 'normal' ? ' live' : '')}>
@@ -855,19 +1057,21 @@ export function BoothPage({ id }) {
           </div>
         </section>
 
-        {/* Right: Output & Display Controls */}
+        {/* Right: Output State + Format + Two-Way Team Whisper */}
         <aside class="lbw-panel lbw-controls">
           <div class="lbw-ctrl-group">
             <h3>Output State</h3>
-            <button type="button" class={'lbw-ctrl-btn' + (mode === 'clear_text' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'))}>
-              <span>Clear Text</span><kbd>C</kbd>
-            </button>
-            <button type="button" class={'lbw-ctrl-btn' + (mode === 'black' ? ' active-crimson' : '')} onClick={() => setMode(m => (m === 'black' ? 'normal' : 'black'))}>
-              <span>Black Screen</span><kbd>B</kbd>
-            </button>
-            <button type="button" class={'lbw-ctrl-btn' + (mode === 'logo' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'logo' ? 'normal' : 'logo'))}>
-              <span>Logo Hold</span><kbd>L</kbd>
-            </button>
+            <div class="lbw-ctrl-row">
+              <button type="button" class={'lbw-ctrl-btn' + (mode === 'clear_text' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'clear_text' ? 'normal' : 'clear_text'))}>
+                <span>Clear</span><kbd>C</kbd>
+              </button>
+              <button type="button" class={'lbw-ctrl-btn' + (mode === 'black' ? ' active-crimson' : '')} onClick={() => setMode(m => (m === 'black' ? 'normal' : 'black'))}>
+                <span>Black</span><kbd>B</kbd>
+              </button>
+              <button type="button" class={'lbw-ctrl-btn' + (mode === 'logo' ? ' active-amber' : '')} onClick={() => setMode(m => (m === 'logo' ? 'normal' : 'logo'))}>
+                <span>Logo</span><kbd>L</kbd>
+              </button>
+            </div>
             <div class="lbw-step-row">
               <button type="button" onClick={() => stepSlide(-1)}>← Prev</button>
               <button type="button" class="primary" onClick={() => stepSlide(1)}>Next →</button>
@@ -875,207 +1079,67 @@ export function BoothPage({ id }) {
           </div>
 
           <div class="lbw-ctrl-group">
-            <h3>Lines / Slide</h3>
-            <div class="lbw-seg">
-              {[2, 3, 4].map(n => (
-                <button key={n} type="button" class={linesPerSlide === n ? 'on' : ''} onClick={() => { setLinesPerSlide(n); setSlideIdx(0); }}>{n}</button>
+            <div class="lbw-panel-head">
+              <h3>Lines / Slide</h3>
+              <div class="lbw-seg compact">
+                {[2, 3, 4].map(n => (
+                  <button key={n} type="button" class={linesPerSlide === n ? 'on' : ''} onClick={() => { setLinesPerSlide(n); setSlideIdx(0); }}>{n}</button>
+                ))}
+              </div>
+            </div>
+            <div class="lbw-panel-head">
+              <h3>OBS Mode</h3>
+              <div class="lbw-seg compact">
+                <button type="button" class={obsMode === 'lower' ? 'on' : ''} onClick={() => setObsMode('lower')}>Lower</button>
+                <button type="button" class={obsMode === 'full' ? 'on' : ''} onClick={() => setObsMode('full')}>Full</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="lbw-ctrl-group lbw-whisper-box">
+            <div class="lbw-panel-head">
+              <h3>Team Whisper</h3>
+              {sentWhisper && (
+                <button type="button" class="lbw-mini-btn" onClick={() => pushStageWhisper('')}>Clear Stage</button>
+              )}
+            </div>
+            <p class="lbw-note">Members&apos; screens only — never shown on HDMI Projector or OBS.</p>
+
+            {memberWhisper && (
+              <div class="lbw-incoming-whisper" role="status" aria-live="polite">
+                <div>
+                  <small>From {memberWhisper.from}</small>
+                  <b>{memberWhisper.text}</b>
+                </div>
+                <button type="button" class="lbw-mini-btn" onClick={() => setMemberWhisper(null)}>Dismiss</button>
+              </div>
+            )}
+
+            {sentWhisper && (
+              <div class="lbw-sent-whisper">
+                <span>On stage: <b>{sentWhisper}</b></span>
+              </div>
+            )}
+
+            <div class="lbw-whisper-presets">
+              {WHISPER_PRESETS.map(pr => (
+                <button key={pr} type="button" class="lbw-mini-btn" onClick={() => pushStageWhisper(pr)}>{pr}</button>
               ))}
             </div>
-          </div>
 
-          <div class="lbw-ctrl-group">
-            <h3>OBS Overlay Mode</h3>
-            <div class="lbw-seg">
-              <button type="button" class={obsMode === 'lower' ? 'on' : ''} onClick={() => setObsMode('lower')}>Lower-Third</button>
-              <button type="button" class={obsMode === 'full' ? 'on' : ''} onClick={() => setObsMode('full')}>Full-Frame</button>
-            </div>
-            <button type="button" class="lbw-mini-link" onClick={() => copyObsUrl(obsMode)}>Copy OBS Browser URL</button>
-          </div>
-
-          <div class="lbw-ctrl-group">
-            <h3>Display Tip</h3>
-            <p class="lbw-note">
-              {screenInfo.isExtended
-                ? 'Extended display detected. Click Launch Projector to place /show fullscreen on Display 2.'
-                : 'Set laptop to Extend displays and plug your HDMI splitter into Display 2 so /booth stays private.'}
-            </p>
+            <form class="lbw-whisper-form" onSubmit={e => { e.preventDefault(); if (!whisperText.trim()) return; pushStageWhisper(whisperText); setWhisperText(''); }}>
+              <input
+                class="lbw-input"
+                value={whisperText}
+                maxLength={140}
+                placeholder="Whisper to stage members…"
+                onInput={e => setWhisperText(e.target.value)}
+              />
+              <button type="submit" class="lbw-btn-primary" disabled={!whisperText.trim()}>Send</button>
+            </form>
           </div>
         </aside>
       </div>
-
-      {/* Bottom Dock */}
-      <section class="lbw-dock">
-        <div class="lbw-dock-tabs">
-          <button type="button" class={dockTab === 'songs' ? 'on' : ''} onClick={() => setDockTab('songs')}>Quick Songs</button>
-          <button type="button" class={dockTab === 'scripture' ? 'on' : ''} onClick={() => setDockTab('scripture')}>Scripture XML</button>
-          <button type="button" class={dockTab === 'pdf' ? 'on' : ''} onClick={() => setDockTab('pdf')}>PDF Decks</button>
-          <button type="button" class={dockTab === 'bg' ? 'on' : ''} onClick={() => setDockTab('bg')}>Backgrounds</button>
-        </div>
-
-        <div class="lbw-dock-body">
-          {dockTab === 'songs' && (
-            <div class="lbw-dock-songs">
-              <input type="search" class="lbw-input" placeholder="Search spontaneous songs across church library…" value={songQ} onInput={e => setSongQ(e.target.value)} />
-              <div class="lbw-chip-grid">
-                {filteredSongs.map(s => (
-                  <button key={s.id} type="button" class="lbw-song-chip" onClick={() => addSpontaneousSong(s)}>
-                    <b>{s.title}</b>
-                    <span>{[s.key && `Key ${s.key}`, s.artist].filter(Boolean).join(' · ') || 'Church Library'}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {dockTab === 'scripture' && (
-            <div class="lbw-dock-bible">
-              <div class="lbw-bible-bar">
-                <label class="lbw-upload-btn">
-                  <input type="file" accept=".xml,text/xml,application/xml" hidden onChange={handleImportXml} />
-                  <span>{bibleBusy ? 'Importing…' : 'Import XML Bible'}</span>
-                </label>
-                {bibles.length > 0 && (
-                  <>
-                    <select class="lbw-input" value={activeBible?.id || ''} onChange={e => setBibleId(e.target.value)}>
-                      {bibles.map(b => <option key={b.id} value={b.id}>{b.name} ({b.bookCount} books)</option>)}
-                    </select>
-                    <button type="button" class="lbw-btn-ghost danger" onClick={async () => { if (!activeBible) return; await deleteBible(activeBible.id); const l = await listBibles(); setBibles(l); setBibleId(l[0]?.id || ''); toast('Bible removed from this laptop'); }}>Remove</button>
-                  </>
-                )}
-              </div>
-
-              {bibleBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(bibleProg * 100)}%` }} /><span>{bibleBusy}</span></div>}
-
-              {!activeBible ? (
-                <p class="lbw-note">Import your Tagalog 2012 XML file (Magandang Balita Biblia). It stays 100% local in this laptop's browser for instant offline access—never uploaded to the cloud.</p>
-              ) : (
-                <div class="lbw-bible-grid">
-                  <div class="lbw-bible-pick">
-                    <select class="lbw-input" value={bookNum} onChange={e => { setBookNum(Number(e.target.value)); setChapNum(1); setVerseStart(1); setVerseEnd(1); }}>
-                      {(activeBible.books || []).map(b => <option key={b.number} value={b.number}>{b.name}{b.en && b.en !== b.name ? ` (${b.en})` : ''}</option>)}
-                    </select>
-                    <select class="lbw-input narrow" value={chapNum} onChange={e => { setChapNum(Number(e.target.value)); setVerseStart(1); setVerseEnd(1); }}>
-                      {Array.from({ length: (activeBible.books || []).find(b => b.number === bookNum)?.chapters || 1 }, (_, i) => i + 1).map(c => <option key={c} value={c}>Ch. {c}</option>)}
-                    </select>
-                    <input class="lbw-input narrow" type="number" min="1" value={verseStart} onInput={e => setVerseStart(Math.max(1, Number(e.target.value) || 1))} aria-label="Start verse" />
-                    <span>–</span>
-                    <input class="lbw-input narrow" type="number" min="1" value={verseEnd} onInput={e => setVerseEnd(Math.max(1, Number(e.target.value) || 1))} aria-label="End verse" />
-                    <button type="button" class="lbw-btn-primary" onClick={() => projectSelectedVerses(false)}>Show Live</button>
-                    <button type="button" class="lbw-btn-ghost" onClick={() => projectSelectedVerses(true)}>Queue</button>
-                  </div>
-
-                  <form class="row tight" onSubmit={async e => { e.preventDefault(); const hits = await searchBibleVerses(activeBible, bibleSearchQ); setBibleHits(hits); }}>
-                    <input class="lbw-input" type="search" placeholder="Search keyword inside Bible (e.g. pag-ibig, liwanag)…" value={bibleSearchQ} onInput={e => setBibleSearchQ(e.target.value)} />
-                    <button type="submit" class="lbw-btn-ghost">Search</button>
-                  </form>
-
-                  {bibleHits.length > 0 ? (
-                    <ul class="lbw-verse-list">
-                      {bibleHits.map(h => (
-                        <li key={h.ref}>
-                          <button type="button" onClick={() => {
-                            const item = { id: 'scr-' + uid(), kind: 'scripture', title: h.ref, verses: [{ n: h.n, text: h.text }], slides: buildScriptureSlides(h.ref, [{ n: h.n, text: h.text }], 128).map(s => ({ ...s, kind: 'scripture' })) };
-                            setRos(o => [...o, item]); selectItem(item.id);
-                          }}>
-                            <b>{h.ref}</b> <span>{h.text}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <div class="lbw-verse-scroll">
-                      {(chapterData?.verses || []).map(v => {
-                        const sel = v.n >= Math.min(verseStart, verseEnd) && v.n <= Math.max(verseStart, verseEnd);
-                        return (
-                          <button
-                            key={v.n}
-                            type="button"
-                            class={'lbw-v-row' + (sel ? ' sel' : '')}
-                            onClick={e => {
-                              if (e.shiftKey) setVerseEnd(v.n);
-                              else { setVerseStart(v.n); setVerseEnd(v.n); }
-                            }}
-                          >
-                            <b>{v.n}</b> <span>{v.text}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {dockTab === 'pdf' && (
-            <div class="lbw-dock-pdf">
-              <div class="lbw-bible-bar">
-                <label class="lbw-upload-btn">
-                  <input type="file" accept="application/pdf,.pdf" hidden onChange={handleImportPdf} />
-                  <span>{pdfBusy ? 'Rendering…' : 'Import Exported PDF Slides'}</span>
-                </label>
-                <span class="lbw-note">Export PowerPoint or Canva decks as PDF to play slides straight inside the booth.</span>
-              </div>
-              {pdfBusy && <div class="lbw-prog"><i style={{ width: `${Math.round(pdfProg * 100)}%` }} /><span>{pdfBusy}</span></div>}
-              <div class="lbw-chip-grid">
-                {pdfDecks.map(d => (
-                  <div key={d.id} class="lbw-song-chip row spread">
-                    <button type="button" class="plain" onClick={() => {
-                      const item = { id: 'pdfi-' + uid(), kind: 'pdf', title: d.title, deckId: d.id, pages: d.pages };
-                      setRos(o => [...o, item]); selectItem(item.id);
-                    }}>
-                      <b>{d.title}</b>
-                      <span>{d.pageCount} slides</span>
-                    </button>
-                    <button type="button" class="lbw-mini-x" aria-label="Delete PDF" onClick={async () => { await deletePdfDeck(d); setPdfDecks(await listPdfDecks()); }}>×</button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {dockTab === 'bg' && (
-            <div class="lbw-bg-grid">
-              {BACKGROUNDS.map(b => (
-                <button
-                  key={b.id}
-                  type="button"
-                  class={'lbw-bg-tile' + (bg === b.id && !bgImage ? ' on' : '')}
-                  style={{ background: b.css }}
-                  onClick={() => { setBg(b.id); setBgImage(''); }}
-                >
-                  <span>{b.label}</span>
-                  {b.type === 'motion' && <small>Calm motion</small>}
-                </button>
-              ))}
-              <label class="lbw-bg-tile lbw-bg-upload">
-                <input type="file" accept="image/*" hidden onChange={handleBgImage} />
-                <span>Custom Image</span>
-                <small>Local only</small>
-              </label>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Silent Stage Whisper Modal */}
-      {whisperOpen && (
-        <Modal title="Silent Stage Whisper" onClose={() => setWhisperOpen(false)}>
-          <p class="quiet">Shows ONLY on musicians' stage screens—never on the projector or Facebook Live.</p>
-          <div class="chips wrapchips">
-            {WHISPER_PRESETS.map(p => (
-              <button key={p} type="button" onClick={() => { sendStageWhisper(id, p, 'Booth'); setWhisperOpen(false); toast(`Whispered: "${p}"`); }}>{p}</button>
-            ))}
-          </div>
-          <form onSubmit={e => { e.preventDefault(); if (!whisperText.trim()) return; sendStageWhisper(id, whisperText, 'Booth'); setWhisperText(''); setWhisperOpen(false); toast('Whisper sent to stage'); }}>
-            <input autoFocus value={whisperText} maxLength={140} placeholder="Type a quick 1-line note to stage…" onInput={e => setWhisperText(e.target.value)} />
-            <footer>
-              <button type="button" onClick={() => { sendStageWhisper(id, '', 'Booth'); setWhisperOpen(false); toast('Whisper cleared'); }}>Clear</button>
-              <button class="main">Send to Stage</button>
-            </footer>
-          </form>
-        </Modal>
-      )}
 
       {/* Phone QR Remote Modal */}
       {qrOpen && (

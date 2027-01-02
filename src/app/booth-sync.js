@@ -98,19 +98,36 @@ export function publishBoothState(setId, state, { remotePin = '', sections = [] 
 }
 
 /**
- * Silent booth-to-stage whisper (ONLY read by /perform and SongView, strictly ignored by /show & /obs).
+ * Silent two-way whisper channel between Tech Booth and worship team members' personal screens.
+ * Strictly ignored by Projector (/show) and OBS (/obs) because HDMI splitters mirror projector onto the stage TV.
  */
 export function sendStageWhisper(setId, text, from = 'Booth') {
   const clean = String(text || '').trim().slice(0, 140);
   const stamp = clean ? Date.now() : 0;
-  emitBoothChannel(setId, { type: 'whisper', whisper: clean, whisperStamp: stamp, whisperFrom: from });
+  emitBoothChannel(setId, { type: 'whisper', direction: 'to-stage', whisper: clean, whisperStamp: stamp, whisperFrom: from });
   if (!isLocal) {
     db.set(`live/${setId}`, { whisper: clean, whisperStamp: stamp, whisperFrom: from }, { merge: true }).catch(() => {});
   }
   fetch(`/api/booth-cmd/${encodeURIComponent(setId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cmd: 'whisper', value: clean, from }),
+    body: JSON.stringify({ cmd: 'whisper', direction: 'to-stage', value: clean, from }),
+  }).catch(() => {});
+}
+
+export function sendBoothWhisper(setId, text, { from = 'Stage', instrument = '' } = {}) {
+  const clean = String(text || '').trim().slice(0, 140);
+  if (!clean) return;
+  const sender = instrument ? `${from} (${instrument})` : from;
+  const stamp = Date.now();
+  emitBoothChannel(setId, { type: 'whisper', direction: 'to-booth', whisper: clean, whisperStamp: stamp, whisperFrom: sender });
+  if (!isLocal) {
+    db.set(`live/${setId}`, { memberWhisper: clean, memberWhisperStamp: stamp, memberWhisperFrom: sender }, { merge: true }).catch(() => {});
+  }
+  fetch(`/api/booth-cmd/${encodeURIComponent(setId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cmd: 'whisper', direction: 'to-booth', value: clean, from: sender }),
   }).catch(() => {});
 }
 

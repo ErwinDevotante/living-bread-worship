@@ -14,6 +14,7 @@ export const BACKGROUNDS = [
 
 export const STAGE_CUES = ['Repeat', 'Bridge', 'Tag', 'Hold', 'Soft', 'All In'];
 export const WHISPER_PRESETS = ['1 more chorus', 'Skip bridge', 'Go to tag', 'Hold on pad', 'Mic 2 low battery', 'Pastor ready'];
+export const STAGE_WHISPER_PRESETS = ['Next slide', 'Hold slide', 'Monitor louder', 'Monitor softer', 'Mic check', 'Ready to start'];
 
 // Canonical 66 books mapped with Tagalog (Magandang Balita Biblia) & English names + lookup aliases.
 export const BIBLE_BOOKS = [
@@ -315,8 +316,19 @@ export function classifySection(name = '') {
  */
 export function chunkSectionLines(rawLines = [], maxLines = 4, bilingual = false) {
   const cleaned = rawLines
-    .map(l => String(l || '').replace(/\s+/g, ' ').trim())
-    .filter(l => /[\p{L}\p{N}]/u.test(l));
+    .map(l => {
+      const s = String(l || '').trim();
+      if (!s) return '';
+      if (s.includes('||')) {
+        const { primary, secondary } = splitBilingualLine(s);
+        const cp = cleanChordTokens(primary);
+        const cs = cleanChordTokens(secondary);
+        if (!cp) return '';
+        return cs ? `${cp} || ${cs}` : cp;
+      }
+      return cleanChordTokens(s);
+    })
+    .filter(l => /[\p{L}]/u.test(l));
   if (!cleaned.length) return [];
   const cap = Math.max(1, Math.min(6, Number(maxLines) || 4));
   const count = Math.ceil(cleaned.length / cap);
@@ -333,6 +345,69 @@ export function chunkSectionLines(rawLines = [], maxLines = 4, bilingual = false
   }
   return out;
 }
+
+function cleanChordTokens(raw = '') {
+  // Keep booth-utils self-contained (zero music.js dependency cycle); match standard chord/cue shapes cleanly.
+  const isTok = x => /^(?:[A-G][#b]?(?:maj|min|dim|aug|sus|add|omit|no|alt|m|M|°|ø|\+|-|Δ|[#b]?\d+|[(),])*(?:\/[A-G][#b]?(?:m(?!aj)|min|dim|aug|\d)?)?|[()[\]|{}]+|\|\||%|[-–—]+|->|x\d+|\(?x?\d+x?\)?|N\.?C\.?|\/|~|\.+|,|;|:)$/i.test(String(x || '').replace(/^[[(|,–—-]+|[\])|,.;:–—-]+$/g, '')) || /^[()[\]|{}]+$|^[-–—]+$|^N\.?C\.?$/i.test(String(x || ''));
+  const hasRealChord = s => s.split(/\s+/).some(t => /^[A-G][#b]?(?:maj|min|dim|aug|sus|add|omit|no|alt|m|M|°|ø|\+|-|Δ|[#b]?\d+)*(?:\/[A-G][#b]?(?:m(?!aj)|min|dim|aug|\d)?)?$/.test(String(t).replace(/^[[(|,–—-]+|[\])|,.;:–—-]+$/g, '')));
+  const isChLine = s => { const ts = s.trim().split(/\s+/).filter(Boolean); return ts.length > 0 && hasRealChord(s) && ts.every(isTok); };
+  const cueRe = /^(?:(?:verse|chorus|pre-?chorus|post-?chorus|bridge|intro|introduction|outro|tag|interlude|instrumental|refrain|ending|turnaround|vamp|coda|koro|talata)(?:\s*(?:\d+|[ivx]{1,4}))?\s*[-:–]+\s*)?(?:\*{0,2}(?:full\s*band|bass\s*only|drums?\s*(?:only|in|out)|keys?\s*only|piano\s*only|guitar\s*only|acoustic\s*only|vocals?\s*only|all\s*in|build(?:\s*up)?|bring\s*it\s*down|instr(?:umental)?|repeat\s*(?:\d+x|x?\d+)|\(?\s*(?:x\s?\d+|\d+\s?x)\s*\)?)\*{0,2}|@(?:guitar|piano|keys|bass|drums|others?|all)\s*:.*)$/i;
+  let s = String(raw || '').replace(/♯/g, '#').replace(/♭/g, 'b').trim();
+  if (!s || isChLine(s) || cueRe.test(s)) return '';
+  s = s.replace(/\[([^\]]+)\]/g, (m, inner) => (isChLine(inner) ? '' : m));
+  s = s.replace(/\(([^)]+)\)/g, (m, inner) => (isChLine(inner) ? '' : m));
+  s = s.replace(/\(\s*([A-G][#b]?[^\s)]*(?:\s*[-–—,/]\s*[A-G][#b]?[^\s)]*)*)\s*$/, (m, inner) => (isChLine(inner) ? '' : m));
+  s = s.replace(/^\s*(?:[-–—]+\s*)?([A-G][#b]?[^\s)]*(?:\s*[-–—,/]\s*[A-G][#b]?[^\s)]*)*)\s*\)/, (m, inner) => (isChLine(inner) ? '' : m));
+  s = s.replace(/\s+/g, ' ').trim();
+  if (!s || isChLine(s) || cueRe.test(s)) return '';
+  return s;
+}
+
+export function songSlidesFromChart(item = {}, maxLines = 4, bilingual = false) {
+  const secRe = /^\s*(?:\[([^\]]+)\]|((?:verse|chorus|pre-?chorus|post-?chorus|bridge|intro|introduction|outro|tag|interlude|instrumental|refrain|ending|turnaround|vamp|coda|koro|talata)(?:\s*(?:\d+|[ivx]{1,4}|[ab]))?)\s*(?:[-:–]+\s*(.*))?)\s*$/i;
+  const rawLines = String(item?.chart || '').replace(/\r/g, '').split('\n');
+  const parsedSections = [];
+  let cur = null;
+  for (const line of rawLines) {
+    const t = line.trim();
+    const hm = secRe.exec(t);
+    if (hm) {
+      const name = (hm[1] || hm[2] || '').trim();
+      const isBracketHeading = hm[1] && /^(?:verse|chorus|pre-?chorus|post-?chorus|bridge|intro|introduction|outro|tag|interlude|instrumental|refrain|ending|turnaround|vamp|coda|koro|talata)/i.test(hm[1].trim());
+      if (hm[2] || isBracketHeading) {
+        cur = { name: name || 'Section', lines: [] };
+        parsedSections.push(cur);
+        if (hm[3] && hm[3].trim()) cur.lines.push(hm[3].trim());
+        continue;
+      }
+    }
+    if (!cur) { cur = { name: 'Start', lines: [] }; parsedSections.push(cur); }
+    cur.lines.push(line);
+  }
+  const order = Array.isArray(item?.order) && item.order.length ? item.order.filter(i => parsedSections[i]) : null;
+  const arranged = order ? order.map(i => parsedSections[i]) : parsedSections;
+  const sections = [];
+  const slides = [];
+  arranged.forEach((sec, si) => {
+    const info = classifySection(sec.name);
+    const chunks = chunkSectionLines(sec.lines, maxLines, bilingual);
+    const firstSlideIdx = slides.length;
+    for (const c of chunks) {
+      slides.push({
+        secIdx: si,
+        secName: sec.name,
+        kind: info.kind,
+        lines: c.lines,
+        secondary: c.secondary,
+      });
+    }
+    if (chunks.length) {
+      sections.push({ idx: si, name: sec.name, short: info.short, kind: info.kind, firstSlideIdx, count: chunks.length });
+    }
+  });
+  return { sections, slides };
+}
+
 
 export function formatCountdown(remainingMs = 0) {
   const totalSec = Math.max(0, Math.ceil((Number(remainingMs) || 0) / 1000));
