@@ -8,7 +8,7 @@ import { arrange } from './flow.js';
 import { useSet } from './pins.js';
 import { isLocal } from './store.js';
 import { QR } from './extras.jsx';
-import { Icon, Loading, Modal, go, toast, useDoc, useList, user } from './ui.jsx';
+import { Icon, Link, Loading, Modal, go, toast, useDoc, useList, user } from './ui.jsx';
 import { SlideCanvas } from './booth-display.jsx';
 import {
   BACKGROUNDS,

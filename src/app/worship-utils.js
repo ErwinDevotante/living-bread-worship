@@ -187,8 +187,10 @@ export function shouldRenameSundaySetlist(set = {}) {
   if (!set || set.customTitle) return false;
   const title = String(set.title || '').trim();
   if (title === DEFAULT_SUNDAY_SETLIST_TITLE) return false;
-  if (isGenericSundaySetlistTitle(title)) return true;
-  if (isSundayDate(set.date) && (!title || /^(?:sunday|worship|line\s*-?\s*up)/i.test(title)) && !/camp|youth|anniversary|astound|day\s*\d/i.test(title)) {
+  if (!set.date) return false;
+  if (!isSundayDate(set.date)) return false;
+  if (/camp|youth|anniversary|astound|day\s*\d/i.test(title)) return false;
+  if (!title || isGenericSundaySetlistTitle(title) || /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}|\bline\s*-?\s*up\b|\bsunday\b|\bworship\b)/i.test(title)) {
     return true;
   }
   return false;
