@@ -1,8 +1,8 @@
-// Shared pieces for making songs, setlists, single-church directory, and canonical team state.
 import * as M from './music.js';
 import { db, isLocal, newId, union } from './store.js';
 import { useDoc, useList, user } from './ui.jsx';
-import { TEAM_ID, TEAM_NAME, detectTopic, smartTitleCase } from './worship-utils.js';
+import { DEFAULT_SUNDAY_SETLIST_TITLE, TEAM_ID, TEAM_NAME, detectTopic, isSundayDate, shouldRenameSundaySetlist, smartTitleCase } from './worship-utils.js';
+import { reconcileSetlistItems } from './qol-utils.js';
 
 export const LANGS = ['English', 'Tagalog', 'Spanish', 'Portuguese', 'French', 'Korean', 'Indonesian', 'Other'];
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -114,14 +114,25 @@ export async function addSong(set, song, track) {
 }
 export const nextSunday = () => { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const day = s => (s ? new Date(s + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'No date');
-export async function createSetlist(rawTitle, date, keepCase = false) {
+
+export function defaultSetlistTitleForDate(dateStr) {
+  return isSundayDate(dateStr) ? DEFAULT_SUNDAY_SETLIST_TITLE : '';
+}
+
+export async function createSetlist(rawTitle, date, opts = {}) {
   const u = user.get(), now = Date.now(), id = newId();
-  const title = keepCase ? (String(rawTitle || '').trim() || 'Untitled Setlist') : (smartTitleCase(rawTitle) || 'Untitled Setlist');
+  const keepCase = typeof opts === 'boolean' ? opts : opts.keepCase;
+  const isAutoSunday = isSundayDate(date) && !String(rawTitle || '').trim();
+  const effectiveRaw = isAutoSunday ? DEFAULT_SUNDAY_SETLIST_TITLE : (String(rawTitle || '').trim() || 'Untitled Setlist');
+  const title = keepCase ? effectiveRaw : smartTitleCase(effectiveRaw);
+  const customTitle = typeof opts === 'object' && opts.customTitle !== undefined ? opts.customTitle : !isAutoSunday;
+
   await db.set('setlists/' + id, {
     ownerId: u.uid,
     ownerName: u.name,
     title,
     date,
+    customTitle,
     public: true,
     memberIds: [u.uid],
     members: { [u.uid]: { name: u.name, role: 'owner' } },
@@ -133,6 +144,49 @@ export async function createSetlist(rawTitle, date, keepCase = false) {
   await log(id, 'created this setlist');
   await db.add(`teams/${TEAM_ID}/events`, { uid: u.uid, name: u.name, what: `planned "${title}"`, link: '/setlists/' + id, at: now }).catch(() => {});
   return id;
+}
+
+export async function propagateSongToSetlists(song, { replaceIds = [] } = {}, u, appRole) {
+  if (!song?.id) return;
+  const sets = await new Promise(ok => {
+    let off;
+    off = db.watchList('setlists', { limit: 300 }, x => { ok(x || []); setTimeout(() => off?.()); });
+  });
+  const dropSet = new Set(replaceIds);
+  for (const st of sets) {
+    if (!st.items?.length) continue;
+    const { items, changed } = reconcileSetlistItems(st, [song]);
+    const hitMatch = items.some(it => it.songId === song.id || dropSet.has(it.songId));
+    if (changed || hitMatch) {
+      if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || st.members?.[u?.uid]?.role) {
+        const fixed = items.map(it => dropSet.has(it.songId) ? { ...it, songId: song.id } : it);
+        await db.update('setlists/' + st.id, { items: fixed, updatedAt: Date.now() }).catch(() => {});
+      }
+    }
+  }
+}
+
+export async function syncAllSetlistsWithLibrary(songs = [], sets = [], u, appRole) {
+  if (!songs.length || !sets.length) return;
+  for (const st of sets) {
+    if (!st.items?.length) continue;
+    const { items, changed } = reconcileSetlistItems(st, songs);
+    let titleChanged = false;
+    let nextTitle = st.title;
+    if (shouldRenameSundaySetlist(st)) {
+      nextTitle = DEFAULT_SUNDAY_SETLIST_TITLE;
+      titleChanged = true;
+    }
+    if (changed || titleChanged) {
+      if (st.ownerId === u?.uid || appRole === 'leader' || appRole === 'super_admin' || st.members?.[u?.uid]?.role) {
+        await db.update('setlists/' + st.id, {
+          items,
+          ...(titleChanged ? { title: nextTitle, customTitle: false } : {}),
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
+    }
+  }
 }
 // Rewrites a chart in a new key, keeping its layout.
 export function transposeText(text, by, key) {

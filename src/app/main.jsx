@@ -81,7 +81,7 @@ function App() {
   else if (a === 'split' && b) page = <SplitPage id={b} />;
   else if (a === 'setlists') page = b ? <P.SetlistPage key={b} id={b} /> : <P.Setlists key={u?.uid} />;
   else if (a === 'perform' && b) page = <P.Perform key={b} id={b} itemId={c} />;
-  else if (a === 'booth' && b) page = <BoothPage key={b} id={b} />;
+  else if (a === 'booth') page = <BoothPage key={b || 'global'} id={b || ''} />;
   else if (a === 'storage') page = <StoragePage />;
   else if (a === 'team' || a === 'band') page = <P.Band tab={a === 'team' ? (b || 'chat') : 'chat'} />;
   else if (a === 'join') page = <P.Join kind={b} id={c} code={d} />;
@@ -92,7 +92,7 @@ function App() {
   return <><a class="skip" href="#main">Skip to content</a>
     <header class="top"><div><Link to="/" class="logo"><img src="/logo-small.webp" alt="" width="52" height="52" /><span>Living Bread Worship<small>Jesus the Living Bread Church</small></span></Link>
       <nav aria-label="Main">{NAV.map(([to, name, m, icon]) => to === 'add' ? <button key={to} class="addbtn" aria-label="Add a song" onClick={() => openAdd(setHere ? { setId: setHere } : {})}><Icon n="plus" /></button> : <Link key={to} to={to} aria-current={m.test(path) ? 'page' : undefined}><Icon n={icon} /><span>{name}</span>{to === '/team' && unread > 0 && <b class="unread-badge" title={`${unread} unread message${unread > 1 ? 's' : ''}`}>{unread > 99 ? '99+' : unread}</b>}</Link>)}</nav>
-      {u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
+      {u && <Link class="avatar" to="/booth" aria-label="Tech Booth" title="Tech Booth Console"><Icon n="monitor" /></Link>}{u && <button class="avatar" aria-label="Find" title="Find (press /)" onClick={() => panel.set('find')}><Icon n="search" /></button>}{u && <button class="avatar wideonly" aria-label="Tuner and metronome" title="Tuner and metronome" onClick={() => panel.set('tools')}><Icon n="tune" /></button>}{u === null ? <button class="gold" onClick={() => panel.set('signin')}>Sign in</button> : u && <button class="avatar" aria-label="Preferences" title="Preferences" onClick={() => panel.set('settings')}><Icon n="gear" /></button>}</div></header>
     <Status />
     {isLocal && show && !focus && <div class="notice"><p>Saved in this browser only. Set up Firebase to sign in and share with the team.</p><IconBtn n="x" label="Hide" onClick={() => { sessionStorage.livingbreadHide = 1; notice.set(false); }} /></div>}
     <main id="main"><Guard path={path}>{page}</Guard></main>

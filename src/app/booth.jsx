@@ -83,6 +83,7 @@ function buildSongSectionData(item, maxLines = 4, bilingual = false) {
 
 export function BoothPage({ id }) {
   const u = user.use();
+  const setlists = useList('setlists', u ? { limit: 20 } : null);
   const { set } = useSet(id);
   const allSongs = useList('songs', u ? { limit: 400 } : { where: [['public', '==', true]], limit: 300 });
   const cloudLive = useDoc(!isLocal && u ? `live/${id}` : null);
@@ -92,6 +93,71 @@ export function BoothPage({ id }) {
   const [rosLoaded, setRosLoaded] = useState(false);
   const [selId, setSelId] = useState('');
   const [slideIdx, setSlideIdx] = useState(0);
+
+  if (!id) {
+    return (
+      <div class="lbw-booth-home">
+        <header class="lbw-home-header">
+          <div>
+            <Link to="/" class="btn ghost"><Icon n="arrow-left" /> Exit to App</Link>
+            <h1>Tech Booth Broadcast Console</h1>
+            <p>Control live sanctuary displays, projector, OBS lower-thirds, remote lyrics, and companion audio streams.</p>
+          </div>
+          <div class="lbw-home-actions">
+            <Link to="/booth/global-free" class="btn primary big"><Icon n="monitor" /> Open Free Blank Slate</Link>
+          </div>
+        </header>
+
+        <div class="lbw-home-grid">
+          <div class="lbw-home-card">
+            <h3>Select a Setlist to Control</h3>
+            <p>Choose an upcoming or past worship lineup to run lyrics, scripture, announcements, and countdowns.</p>
+            {setlists?.length ? (
+              <div class="lbw-setlist-picker-list">
+                {setlists.map(s => (
+                  <div key={s.id} class="lbw-pick-item">
+                    <div>
+                      <strong>{s.title || 'Worship Service Lineup'}</strong>
+                      <small>{s.date ? new Date(s.date).toLocaleDateString() : ''} · {s.items?.length || 0} items</small>
+                    </div>
+                    <Link to={`/booth/${s.id}`} class="btn primary">Launch Booth</Link>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p class="quiet">No setlists found. Create one in Setlists or launch a blank session.</p>
+            )}
+          </div>
+
+          <div class="lbw-home-card">
+            <h3>Quick Launch Tools</h3>
+            <div class="lbw-quick-tiles">
+              <button type="button" class="lbw-tile" onClick={() => go('/booth/countdown-default')}>
+                <Icon n="clock" />
+                <strong>Countdown Timer</strong>
+                <small>Preset service start countdown</small>
+              </button>
+              <button type="button" class="lbw-tile" onClick={() => go('/booth/bible-default')}>
+                <Icon n="book" />
+                <strong>Scripture Reader</strong>
+                <small>Tagalog/English Bible chapters</small>
+              </button>
+              <button type="button" class="lbw-tile" onClick={() => go('/booth/announce-default')}>
+                <Icon n="megaphone" />
+                <strong>Announcements</strong>
+                <small>Midweek & youth schedules</small>
+              </button>
+              <button type="button" class="lbw-tile" onClick={() => go('/booth/pdf-default')}>
+                <Icon n="file-text" />
+                <strong>PDF Slide Deck</strong>
+                <small>Import presentation slides</small>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Output settings
   const [mode, setMode] = useState('normal'); // normal | clear_text | black | logo

@@ -145,8 +145,10 @@ export function isAllCapsTitle(raw = '') {
   return upper / letters.length >= 0.8;
 }
 
-/* ---------- Timezone-safe date badge parts ---------- */
+/* ---------- Timezone-safe date & Sunday setlist helpers ---------- */
 const MONTHS_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+export const DEFAULT_SUNDAY_SETLIST_TITLE = 'Worship Service Lineup';
+
 export function parseDateParts(dateStr = '') {
   const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return null;
@@ -156,24 +158,64 @@ export function parseDateParts(dateStr = '') {
   return { year, month: MONTHS_SHORT[monthIdx], day, iso: `${year}-${m[2]}-${m[3]}` };
 }
 
-/* ---------- 16 Topic-Matched Illustrated Worship SVG Emblems ---------- */
+export function isSundayDate(dateStr = '') {
+  const p = parseDateParts(dateStr);
+  if (!p) return false;
+  const dt = new Date(Number(p.year), MONTHS_SHORT.indexOf(p.month), Number(p.day), 12, 0, 0);
+  return dt.getDay() === 0;
+}
+
+const MONTH_WORDS = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:embe|ember)?|dec(?:ember)?)';
+const GENERIC_SUNDAY_TITLE_RE = new RegExp(
+  `^(?:` +
+    `${MONTH_WORDS}\\s+\\d{1,2}(?:,?\\s*\\d{4})?\\s*[-–—]?\\s*line(?:\\s*-?\\s*up)?` +
+    `|sunday(?:\\s+(?:morning|worship(?:\\s+service)?))?` +
+    `|worship\\s+service(?:\\s+line\\s*-?\\s*up)?` +
+    `|untitled(?:\\s+setlist)?` +
+  `)\\s*$`,
+  'i',
+);
+
+export function isGenericSundaySetlistTitle(title = '') {
+  const t = String(title || '').trim();
+  if (!t) return true;
+  if (t.toLowerCase() === DEFAULT_SUNDAY_SETLIST_TITLE.toLowerCase()) return false;
+  return GENERIC_SUNDAY_TITLE_RE.test(t);
+}
+
+export function shouldRenameSundaySetlist(set = {}) {
+  if (!set || set.customTitle) return false;
+  const title = String(set.title || '').trim();
+  if (title === DEFAULT_SUNDAY_SETLIST_TITLE) return false;
+  if (isGenericSundaySetlistTitle(title)) return true;
+  if (isSundayDate(set.date) && (!title || /^(?:sunday|worship|line\s*-?\s*up)/i.test(title)) && !/camp|youth|anniversary|astound|day\s*\d/i.test(title)) {
+    return true;
+  }
+  return false;
+}
+
+/* ---------- 20 Topic-Matched Illustrated Worship SVG Emblems ---------- */
 export const TOPICS = [
-  { id: 'cross',    label: 'Cross & Redemption', palette: ['#f5dcc2', '#cf9c6a', '#fff6dc', '#5f3714'], words: /\b(cross|calvary|blood|redeem\w*|sav(e|ed|iour|ior|ing)|crucif\w*|mercy|forgiv\w*|ransom|sacrifice|lamb|krus|kalbaryo|dugo|tubos|ligtas|patawad)\b/i },
-  { id: 'light',    label: 'Light & Glory',      palette: ['#ffe9ad', '#f5b95e', '#ffffff', '#6d4400'], words: /\b(lights?|glory|glorious|shine|sun|dawn|radiant|bright|morning|rise|arise|awake|liwanag|luwalhati|sikat|araw)\b/i },
-  { id: 'water',    label: 'Water & Renewal',    palette: ['#d5e8f2', '#64a8cc', '#e8f6ff', '#16455d'], words: /\b(waters?|rivers?|oceans?|seas?|rains?|pour|floods?|wash|bapti\w*|streams?|fountains?|springs?|wells?|tubig|ilog|ulan|dagat|agos|hugas)\b/i },
-  { id: 'crown',    label: 'Crown & Majesty',    palette: ['#ffebb0', '#e3b23c', '#fffaf0', '#5c3c00'], words: /\b(kings?|crowns?|thrones?|reign\w*|majesty|sovereign|exalt\w*|worthy|mighty|rulers?|kingdoms?|hari|korona|trono|karapat-dapat|kaharian)\b/i },
-  { id: 'fire',     label: 'Fire & Spirit',      palette: ['#fad9ca', '#e37e58', '#ffe38e', '#6f2410'], words: /\b(fires?|flames?|spirits?|burn\w*|ignite|reviv\w*|power|pentecost|breath|winds?|apoy|espiritu|ningas|kapangyarihan|hangin)\b/i },
-  { id: 'dove',     label: 'Dove & Peace',       palette: ['#e4eff5', '#95bdd4', '#ffffff', '#1e4b62'], words: /\b(peace|doves?|calm|still|quiet|rest|comfort|gentle|serene|kapayapaan|kalapati|pahinga|payapa)\b/i },
-  { id: 'heart',    label: 'Heart & Grace',      palette: ['#f9d5d6', '#e08391', '#fff3f4', '#6f202c'], words: /\b(grace|love|hearts?|mercy|goodness|faithful|kindness|compassion|amazing|blessings?|pag-ibig|puso|biyaya|grasya|kabutihan)\b/i },
-  { id: 'bread',    label: 'Bread & Communion',  palette: ['#f3dec3', '#c8925a', '#fff7e6', '#583313'], words: /\b(bread|cups?|tables?|communion|feast|hungry|body|broken|supper|banquet|tinapay|kopa|hapag|katawan)\b/i },
-  { id: 'mountain', label: 'Mountain & Refuge',  palette: ['#d9e7dc', '#7ca78d', '#f5f9f6', '#214531'], words: /\b(mountains?|rocks?|refuge|shelter|fortress|towers?|cliffs?|hills?|stand|solid|bato|bundok|kanlungan|tanggulan|burol)\b/i },
-  { id: 'shield',   label: 'Shield & Victory',   palette: ['#dde3f5', '#7b8fc9', '#f7f9ff', '#21305c'], words: /\b(victory|shields?|battles?|fight|overcome\w*|wars?|champions?|deliver\w*|strong|armor|tagumpay|kalasag|laban|panalo)\b/i },
-  { id: 'star',     label: 'Star & Night Prayer',palette: ['#e2daf1', '#8e78be', '#fff0b3', '#312352'], words: /\b(stars?|nights?|heavens?|sky|moon|christmas|emmanuel|immanuel|noel|angels?|bituin|gabi|langit|pasko|anghel)\b/i },
-  { id: 'path',     label: 'Path & Faith',       palette: ['#e9e5d5', '#b0a274', '#fffdf2', '#443b1e'], words: /\b(ways?|paths?|roads?|follow\w*|walk\w*|steps?|lead|guide|journey|faith|trust|obey|daan|landas|lakad|sunod|tiwala)\b/i },
-  { id: 'anchor',   label: 'Anchor & Hope',      palette: ['#d6eaee', '#5b9ea8', '#effbfc', '#154249'], words: /\b(anchors?|hopes?|hold|steady|firm|forever|never|promises?|cornerstone|pag-asa|angkla|pangako|tapat)\b/i },
-  { id: 'olive',    label: 'Olive & Growth',     palette: ['#d6e9d3', '#6da76e', '#f5fbf4', '#1d471f'], words: /\b(new|grow\w*|gardens?|seeds?|trees?|branch\w*|bloom\w*|healing|heals?|restore\w*|life|alive|buhay|lunas|galing|bagong|tanim)\b/i },
-  { id: 'word',     label: 'Word & Truth',       palette: ['#efe4d2', '#b99364', '#fffaf2', '#4d3518'], words: /\b(words?|truths?|bibles?|scriptures?|psalms?|amen|believe|promises?|wisdom|salita|katotohanan|awit|karunungan)\b/i },
-  { id: 'song',     label: 'Song & Praise',      palette: ['#d5e8f2', '#4c8fb0', '#ffe59a', '#163f54'], words: /\b(sing\w*|songs?|praise\w*|worship|hallelujah|hosanna|shout|dance|music|melody|psalms?|kanta|puri|papuri|sambahin|awit|sayaw)\b/i },
+  { id: 'cross',     label: 'Cross & Redemption',        palette: ['#f5dcc2', '#cf9c6a', '#fff6dc', '#5f3714'], words: /\b(cross|calvary|blood|redeem\w*|sav(e|ed|iour|ior|ing)|crucif\w*|mercy|forgiv\w*|ransom|sacrifice|lamb|krus|kalbaryo|dugo|tubos|ligtas|patawad)\b/i },
+  { id: 'christmas', label: 'Christmas & Advent',        palette: ['#dde3f4', '#4e6aa8', '#ffe38a', '#16254a'], words: /\b(pasko|christmas|noel|nativity|manger|bethlehem|o\s+come\s+all\s+ye|o\s+come\s+let\s+us\s+adore|go\s+tell\s+it|joy\s+to\s+the\s+world|angels\s+we\s+have\s+heard|emmanuel|immanuel)\b/i },
+  { id: 'gratitude', label: 'Thanksgiving & Gratitude',  palette: ['#f9e6be', '#d89b3c', '#fff9e6', '#5c3807'], words: /\b(salamat|pasasalamat|thank\w*|gratitude|grateful|bless\s+the\s+lord|10,000\s+reasons|for\s+all\s+you'?ve\s+done|kay\s+buti|napakabuti)\b/i },
+  { id: 'altar',     label: 'Altar & Surrender',         palette: ['#f2dde4', '#b86882', '#fff4f7', '#531b30'], words: /\b(altar|surrender|draw\s+me\s+close|potter'?s\s+hand|pusong\s+basag|pusong\s+dalisay|pagbabalik|siyasatin|give\s+you\s+my\s+heart|heart\s+of\s+worship|higit\s+pa|sapat\s+na)\b/i },
+  { id: 'light',     label: 'Light & Glory',             palette: ['#ffe9ad', '#f5b95e', '#ffffff', '#6d4400'], words: /\b(lights?|glory|glorious|shine|sun|dawn|radiant|bright|morning|rise|arise|awake|liwanag|luwalhati|sikat|araw)\b/i },
+  { id: 'water',     label: 'Water & Renewal',           palette: ['#d5e8f2', '#64a8cc', '#e8f6ff', '#16455d'], words: /\b(waters?|rivers?|oceans?|seas?|rains?|pour|floods?|wash|bapti\w*|streams?|fountains?|springs?|wells?|tubig|ilog|ulan|umuulan|uulan|pagpapala|dagat|agos|hugas)\b/i },
+  { id: 'crown',     label: 'Crown & Majesty',           palette: ['#ffebb0', '#e3b23c', '#fffaf0', '#5c3c00'], words: /\b(kings?|crowns?|thrones?|reign\w*|majesty|sovereign|exalt\w*|worthy|mighty|rulers?|kingdoms?|hari|maghari|korona|trono|karapat-dapat|kaharian|yahweh|katulad|itanghal|dakila|kamangha-mangha|lord\s+of\s+all|indescribable|beautiful\s+name|holy\s+forever)\b/i },
+  { id: 'fire',      label: 'Fire & Revival',            palette: ['#fad9ca', '#e37e58', '#ffe38e', '#6f2410'], words: /\b(fires?|flames?|spirits?|burn\w*|ignite|reviv\w*|power|pentecost|breath|winds?|apoy|espiritu|ningas|liyab|alab|siklab|kapangyarihan|hangin|nananabik|sabik|katagpuin|tahanan|bahay\s+ng\s+ama)\b/i },
+  { id: 'dove',      label: 'Dove & Peace',              palette: ['#e4eff5', '#95bdd4', '#ffffff', '#1e4b62'], words: /\b(peace|doves?|calm|still|quiet|rest|comfort|gentle|serene|kapayapaan|kalapati|pahinga|payapa|di\s+mag-iisa|kasama\s+natin|be\s+with\s+you)\b/i },
+  { id: 'heart',     label: 'Heart & Grace',             palette: ['#f9d5d6', '#e08391', '#fff3f4', '#6f202c'], words: /\b(grace|love|hearts?|mercy|goodness|faithful|kindness|compassion|amazing|blessings?|pag-ibig|puso|biyaya|grasya|kabutihan|reckless\s+love)\b/i },
+  { id: 'proclaim',  label: 'Proclamation & Mission',    palette: ['#d2ece8', '#3c948b', '#f2fffd', '#114440'], words: /\b(ends\s+of\s+the\s+earth|speak\s+jesus|nations?|tribes|here\s+i\s+am\s+to\s+worship|build\s+my\s+life|in\s+jesus\s+name|when\s+i\s+say\s+your\s+name)\b/i },
+  { id: 'bread',     label: 'Bread & Communion',         palette: ['#f3dec3', '#c8925a', '#fff7e6', '#583313'], words: /\b(bread|cups?|tables?|communion|feast|hungry|body|broken|supper|banquet|tinapay|kopa|hapag|katawan)\b/i },
+  { id: 'mountain',  label: 'Mountain & Refuge',         palette: ['#d9e7dc', '#7ca78d', '#f5f9f6', '#214531'], words: /\b(mountains?|rocks?|refuge|shelter|fortress|towers?|cliffs?|hills?|stand|solid|bato|bundok|kanlungan|tanggulan|sandigan|matibay|agila|burol)\b/i },
+  { id: 'shield',    label: 'Shield & Victory',          palette: ['#dde3f5', '#7b8fc9', '#f7f9ff', '#21305c'], words: /\b(victory|shields?|battles?|fight|overcome\w*|wars?|champions?|deliver\w*|strong|armor|tagumpay|kalasag|laban|panalo|posible|all\s+things\s+are\s+possible|goodbye\s+yesterday|way\s+maker)\b/i },
+  { id: 'star',      label: 'Heaven & Night Prayer',     palette: ['#e2daf1', '#8e78be', '#fff0b3', '#312352'], words: /\b(stars?|nights?|heavens?|sky|moon|angels?|bituin|gabi|langit|anghel)\b/i },
+  { id: 'path',      label: 'Path & Faith',              palette: ['#e9e5d5', '#b0a274', '#fffdf2', '#443b1e'], words: /\b(ways?|paths?|roads?|follow\w*|walk\w*|steps?|lead|guide|journey|faith|trust|obey|daan|landas|lakad|sunod|tiwala)\b/i },
+  { id: 'anchor',    label: 'Anchor & Faithfulness',     palette: ['#d6eaee', '#5b9ea8', '#effbfc', '#154249'], words: /\b(anchors?|hopes?|hold|steady|firm|forever|never|promises?|cornerstone|pag-asa|angkla|pangako|katapatan|tapat|nagkulang|salinlahi)\b/i },
+  { id: 'olive',     label: 'New Song & Renewal',        palette: ['#d6e9d3', '#6da76e', '#f5fbf4', '#1d471f'], words: /\b(new|grow\w*|gardens?|seeds?|trees?|branch\w*|bloom\w*|healing|heals?|restore\w*|life|alive|buhay|habang\s+buhay|lunas|galing|bagong|malaya|kalakip)\b/i },
+  { id: 'word',      label: 'Word & Truth',              palette: ['#efe4d2', '#b99364', '#fffaf2', '#4d3518'], words: /\b(words?|truths?|bibles?|scriptures?|psalms?|amen|believe|wisdom|salita|katotohanan|hinahanap|karunungan)\b/i },
+  { id: 'song',      label: 'Song & Praise',             palette: ['#d5e8f2', '#4c8fb0', '#ffe59a', '#163f54'], words: /\b(sing\w*|songs?|praise\w*|worship|hallelujah|hosanna|shout|dance|music|melody|psalms?|kanta|puri|papuri|pupurihin|isisigaw|galak|sumigaw|magsasaya|sambahin|awit|sayaw)\b/i },
 ];
 
 export const TOPIC_MAP = Object.fromEntries(TOPICS.map(t => [t.id, t]));
@@ -203,10 +245,18 @@ export function detectTopic(song = {}) {
 }
 
 export function topicInnerSvg(topicId = 'song', palette) {
-  const [bg, a, b, ink] = palette || TOPIC_MAP[topicId]?.palette || TOPIC_MAP.song.palette;
+  const [, a, b, ink] = palette || TOPIC_MAP[topicId]?.palette || TOPIC_MAP.song.palette;
   switch (topicId) {
     case 'cross':
       return `<circle cx="24" cy="22" r="14" fill="${b}" opacity=".65"/><path d="M0 36q12-8 24 0t24 0v12H0z" fill="${a}" opacity=".55"/><rect x="21.5" y="9" width="5" height="27" rx="1.6" fill="${ink}"/><rect x="14" y="16" width="20" height="4.8" rx="1.6" fill="${ink}"/>`;
+    case 'christmas':
+      return `<circle cx="24" cy="18" r="15" fill="${b}" opacity=".35"/><path d="M24 6l2.4 8.2L34 16l-7.6 1.8L24 27l-2.4-9.2L14 16l7.6-1.8z" fill="${b}" stroke="${ink}" stroke-width="1.4" stroke-linejoin="round"/><path d="M4 38q10-7 20-3t20-1v14H4z" fill="${a}" opacity=".75"/><circle cx="11" cy="12" r="1.4" fill="${b}"/><circle cx="37" cy="28" r="1.4" fill="${b}"/>`;
+    case 'gratitude':
+      return `<circle cx="24" cy="20" r="12" fill="${b}" opacity=".7"/><path d="M24 37V14M24 32c-5-2-8-6-8-10 4 0 8 3 8 7M24 32c5-2 8-6 8-10-4 0-8 3-8 7M24 23c-4-1.5-6.5-4.5-6.5-8 3.5 0 6.5 2.5 6.5 5.5M24 23c4-1.5 6.5-4.5 6.5-8-3.5 0-6.5 2.5-6.5 5.5" fill="${a}" stroke="${ink}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+    case 'altar':
+      return `<path d="M24 9c3.5 4 6 7 6 11a6 6 0 01-12 0c0-4 2.5-7 6-11z" fill="${a}" stroke="${ink}" stroke-width="1.6"/><path d="M12 28h24l-2 10H14z" fill="${b}" stroke="${ink}" stroke-width="1.9" stroke-linejoin="round"/><path d="M9 28h30" stroke="${ink}" stroke-width="2.3" stroke-linecap="round"/>`;
+    case 'proclaim':
+      return `<circle cx="24" cy="24" r="13.5" fill="${b}" stroke="${ink}" stroke-width="2"/><ellipse cx="24" cy="24" rx="6.5" ry="13.5" fill="none" stroke="${a}" stroke-width="1.8"/><path d="M11 24h26M14 17.5h20M14 30.5h20" stroke="${a}" stroke-width="1.6" fill="none"/>`;
     case 'light':
       return `<g stroke="${a}" stroke-width="2.4" stroke-linecap="round"><line x1="24" y1="6" x2="24" y2="12"/><line x1="24" y1="36" x2="24" y2="42"/><line x1="6" y1="24" x2="12" y2="24"/><line x1="36" y1="24" x2="42" y2="24"/><line x1="11.5" y1="11.5" x2="15.5" y2="15.5"/><line x1="32.5" y1="32.5" x2="36.5" y2="36.5"/><line x1="36.5" y1="11.5" x2="32.5" y2="15.5"/><line x1="15.5" y1="32.5" x2="11.5" y2="36.5"/></g><circle cx="24" cy="24" r="9.5" fill="${b}" stroke="${ink}" stroke-width="2.2"/>`;
     case 'water':
@@ -244,6 +294,43 @@ export function topicDataUrl(song = {}) {
   const id = detectTopic(song);
   const [bg] = TOPIC_MAP[id]?.palette || TOPIC_MAP.song.palette;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="${bg}"/>${topicInnerSvg(id)}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+/* ---------- Setlist Theme Analysis & Composite Thumbnail SVG ---------- */
+export function analyzeSetlistTopics(set = {}) {
+  const scores = {};
+  const bump = (id, w) => { if (id) scores[id] = (scores[id] || 0) + w; };
+  const title = String(set?.title || '');
+  if (/pasko|christmas|dec/i.test(title) && (set?.items || []).some(i => TOPIC_MAP.christmas.words.test(i.title || ''))) {
+    bump('christmas', 5);
+  }
+  if (/camp/i.test(title)) bump('fire', 3);
+  if (/youth/i.test(title)) bump('fire', 2);
+  if (/anniversary/i.test(title)) bump('gratitude', 3);
+  if (/communion/i.test(title)) bump('bread', 4);
+  for (const it of set?.items || []) {
+    const id = detectTopic(it);
+    bump(id, id === 'song' ? 1.5 : 3);
+  }
+  const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const primary = ranked[0] || 'song';
+  const secondary = ranked[1] || (primary === 'song' ? 'heart' : 'song');
+  return { primary, secondary, label: TOPIC_MAP[primary]?.label || 'Worship Service' };
+}
+
+export function setlistThumbSvg(set = {}) {
+  const { primary, secondary, label } = analyzeSetlistTopics(set);
+  const p1 = TOPIC_MAP[primary]?.palette || TOPIC_MAP.song.palette;
+  const p2 = TOPIC_MAP[secondary]?.palette || TOPIC_MAP.heart.palette;
+  const inner = topicInnerSvg(primary, p1);
+  const corner = `<path d="M0 0h48v48H0z" fill="${p1[0]}"/><path d="M0 30L48 12v36H0z" fill="${p2[0]}" opacity=".72"/><circle cx="38" cy="10" r="14" fill="${p2[1]}" opacity=".22"/>${inner}`;
+  return { primary, secondary, label, bg: p1[0], inner: corner };
+}
+
+export function setlistThumbDataUrl(set = {}) {
+  const { inner } = setlistThumbSvg(set);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${inner}</svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

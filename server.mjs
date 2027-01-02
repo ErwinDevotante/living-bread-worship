@@ -136,6 +136,14 @@ const env = {
 };
 
 function findBinary(name) {
+  for (const p of [
+    path.join('/opt/homebrew/bin', name),
+    path.join('/usr/local/bin', name),
+    path.join('/usr/bin', name),
+    path.join('/bin', name),
+  ]) {
+    if (existsSync(p)) return p;
+  }
   try {
     return execFileSync('which', [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
@@ -440,6 +448,14 @@ async function handleYouTubeAudio(req, res, url, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   try {
     const hostHeader = req.headers.host || `localhost:${PORT}`;
     const proto = req.headers['x-forwarded-proto'] || 'http';

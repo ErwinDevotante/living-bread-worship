@@ -247,11 +247,59 @@ export function validatePrefsBackup(obj) {
     'linkKey', 'chordBeats', 'midi', 'columns', 'follow', 'autoNext', 'clickOn', 'flash',
     'padVolume', 'padPreset', 'padWarmth', 'padWeight', 'padShimmer', 'padAmbience',
     'padMotion', 'padMode', 'padFade', 'padHpf', 'padAir', 'showBack', 'showSize',
-    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'extraChordSites', 'chordDirectories',
+    'chordColors', 'collapseRepeats', 'autoCleanDays', 'pinchZoom', 'touchLock', 'showClock', 'showTemplates', 'showMoodTags', 'showLastSung', 'showTeamCues', 'showVoiceMemo', 'extraChordSites', 'chordDirectories',
   ];
   const clean = {};
   for (const k of allowed) if (k in obj) clean[k] = obj[k];
   return clean;
+}
+
+export function reconcileSetlistItem(item = {}, songById = new Map(), songByNorm = new Map()) {
+  const sid = item.songId;
+  const match = (sid && songById.get(sid)) || songByNorm.get(normTitle(item.title));
+  if (!match) {
+    const cleanTitle = smartTitleCase(item.title || '');
+    const cleanArtist = smartTitleCase(item.artist || '');
+    if (cleanTitle !== item.title || cleanArtist !== item.artist) {
+      return { ...item, title: cleanTitle, artist: cleanArtist, changed: true };
+    }
+    return { ...item, changed: false };
+  }
+  const changed =
+    item.songId !== match.id ||
+    item.title !== match.title ||
+    item.artist !== (match.artist || '') ||
+    item.topic !== (match.topic || '') ||
+    !item.chart && match.chart ||
+    !item.key && match.key;
+  if (!changed) return { ...item, changed: false };
+  return {
+    ...item,
+    songId: match.id,
+    title: match.title,
+    artist: match.artist || '',
+    topic: match.topic || item.topic || '',
+    chart: item.chart || match.chart || '',
+    key: item.key || match.key || '',
+    bpm: item.bpm || match.bpm || null,
+    youtube: item.youtube || match.youtube || '',
+    artwork: item.artwork || match.artwork || '',
+    changed: true,
+  };
+}
+
+export function reconcileSetlistItems(set = {}, songs = []) {
+  const items = set?.items || [];
+  if (!items.length || !songs.length) return { items, changed: false };
+  const songById = new Map(songs.map(s => [s.id, s]));
+  const songByNorm = new Map(songs.map(s => [normTitle(s.title), s]));
+  let anyChanged = false;
+  const nextItems = items.map(it => {
+    const res = reconcileSetlistItem(it, songById, songByNorm);
+    if (res.changed) anyChanged = true;
+    return res;
+  });
+  return { items: nextItems, changed: anyChanged };
 }
 
 export const DEFAULT_CHORD_DIRECTORIES = [
@@ -324,15 +372,15 @@ export async function verifyAdminPin(pin, storedHash) {
   return (await sha256Hex(`lbw:${clean}`)) === target;
 }
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 export const APP_CHANGELOG = [
-  ['v2.0.0', 'UVR-speed stems, organic pads, Tech Booth overhaul, chord scraper & YouTube M4A', [
-    'Upgraded stem splitter with UVR MDX-Net 2-stem speed, mobile Phone AI with automatic Phone Lite fallback, Speed vs Quality overlap selector, deferred lyric timing, and optional Cloud GPU proxy',
-    'Redesigned organic multi-LFO sanctuary drone pads with stereo chorus and smooth S-curve key/swell transitions',
-    'Overhauled Live Song View: Leader/Super Admin-only Pads & Mixer, unified toggleable Stage & Team Cues, inline chord popovers, and two-way Stage ↔ Booth whispers',
-    'Overhauled Tech Booth (/booth) to a zero-scroll church-themed 100dvh console with fixed slide cards, auto-fitting projector text, smarter chord-from-lyric separation, and HDMI-splitter-safe whisper privacy',
-    'Auto-enrolled all registered church members into the worship team, streamlined Setlist shortcuts & exports, added Smart Title Case for artists, and removed Get started onboarding clutter',
-    'Added automatic Chord Directories scanner & 1-click chart auto-fill with editable directories in Preferences, YouTube search & 128 kbps M4A audio capture, and detailed Duplicate Song & Setlist comparisons',
+  ['v2.1.0', 'Global Tech Booth homepage, Sunday auto-naming, library setlist sync, companion launchers & audio memo toggle', [
+    'Added global Tech Booth homepage (/booth) with active setlist switcher, instant service launch tiles, digital sanctuary clock & elapsed/target timers, countdown presets, ministry quick-overlays, and auto-advance announcement loop',
+    'Added automatic Sunday setlist naming ("Worship Service Lineup") with smart event preservation and inline manual name editing per setlist',
+    'Synchronized library updates (Fix CAPS, edits, and duplicate merges) directly into existing setlists with intelligent ID and normalized title fallback remapping',
+    'Expanded Tagalog & English keyword detection to 20 worship themes with blended pastel SVG thumbnail generation on setlist cards',
+    'Added downloadable Church Companion launchers (.command for Mac, .bat for Windows) with LAN auto-discovery and CORS support for seamless YouTube M4A audio capture',
+    'Added option in Preferences to toggle Voice Memo recorder visibility, improved multi-device same-user Live takeover, and streamlined setlists with top Add/New song controls',
   ]],
   ['v1.9.0', 'Tech Booth, OBS lower-third, Phone QR remote, XML Bible & stage whispers', [
     'Added dedicated Tech Booth console (/booth), zero-UI fullscreen projector display (/show), transparent OBS lower-third overlay (/obs), and PIN-protected Phone QR remote (/remote)',

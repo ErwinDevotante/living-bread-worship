@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { auth, db, net } from './store.js';
-import { TOPIC_MAP, detectTopic, roleEmoji, roleLabel, topicInnerSvg } from './worship-utils.js';
+import { TOPIC_MAP, detectTopic, roleEmoji, roleLabel, setlistThumbSvg, topicInnerSvg } from './worship-utils.js';
 
 /* ---------- routing ---------- */
 const routes = new Set();
@@ -17,7 +17,7 @@ export function store(initial) {
 export const user = store(undefined);
 export const config = store({ providers: [], youtube: false });
 const isPhone = matchMedia('(max-width: 760px)').matches;
-const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, extraChordSites: '', chordDirectories: null };
+const DEFAULTS = { theme: 'auto', uiScale: 1, showPractice: false, font: isPhone ? 15.5 : 17, notation: 'letters', instrument: 'all', countIn: 1, clickVolume: 0.6, split: false, mono: matchMedia('(max-width: 800px)').matches, monoCheck: false, limiter: true, linkKey: true, chordBeats: 4, midi: {}, columns: 1, follow: true, autoNext: false, clickOn: false, flash: false, padVolume: 0.55, padPreset: 'warm', padWarmth: 0.42, padWeight: 0.68, padShimmer: 0.25, padAmbience: 0.62, padMotion: 0.35, padMode: 'open', padFade: 3, padHpf: 75, showBack: 'night', showSize: 1, clickStyle: 'sine', clickNudgeMs: 0, padAir: 0, chordColors: false, collapseRepeats: false, autoCleanDays: 0, pinchZoom: true, touchLock: false, showClock: true, showTemplates: false, showMoodTags: false, showLastSung: true, showTeamCues: true, showVoiceMemo: false, extraChordSites: '', chordDirectories: null };
 export const prefs = store({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('livingbread:prefs') || '{}') });
 export function setPref(p) { prefs.set(o => ({ ...o, ...p })); localStorage.setItem('livingbread:prefs', JSON.stringify(prefs.get())); applyTheme(); }
 export function applyTheme() {
@@ -136,6 +136,10 @@ function Cover({ song, title }) {
 export const Art = ({ src, title, song }) => {
   const isCustomHttp = src && /^https?:\/\//i.test(src);
   return isCustomHttp ? <img class="art" src={src} alt="" loading="lazy" /> : <Cover song={song} title={title || song?.title} />;
+};
+export const SetCover = ({ set }) => {
+  const th = setlistThumbSvg(set || {});
+  return <svg class="art topic-art set-thumb" viewBox="0 0 48 48" role="img" aria-label={th.label} title={th.label} dangerouslySetInnerHTML={{ __html: th.inner }} />;
 };
 export const Face = ({ name, role, role2 }) => {
   const em = roleEmoji(role);

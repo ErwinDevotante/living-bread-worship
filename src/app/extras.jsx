@@ -93,11 +93,56 @@ function party() {
 /* ---------- how the set moves: tempo as a line, keys as dots, and how to get from song to song ---------- */
 export function Flow({ set }) {
   const l = (set.items || []); if (l.length < 2) return null;
-  const known = l.map(i => +i.bpm || null), nums = known.filter(Boolean), lo = Math.min(...nums, 60) - 8, hi = Math.max(...nums, 120) + 8, W = innerWidth < 760 ? 360 : 900, H = 160, side = 30, x = i => side + (i * (W - side * 2)) / (l.length - 1), y = b => H - 34 - ((b - lo) / (hi - lo)) * (H - 74);
-  const pts = known.map((b, i) => [x(i), y(b || nums.reduce((a, c) => a + c, 0) / (nums.length || 1) || 90)]), curve = pts.map(([px, py], i) => (i ? `C${(pts[i - 1][0] + px) / 2} ${pts[i - 1][1]} ${(pts[i - 1][0] + px) / 2} ${py} ${px} ${py}` : `M${px} ${py}`)).join('');
-  return <section class="flow"><h2>How it flows</h2>
-    {nums.length > 1 && <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Tempo through the set: ${l.map(i => `${i.title} ${i.bpm || 'unknown'}`).join(', ')}`}><path class="fill" d={`M0 ${H}V${pts[0][1]}H${pts[0][0]}${curve.replace(/^M[^C]*/, '')}H${W}V${H}z`} /><path class="path" d={curve} />{pts.map(([px, py], i) => <g key={l[i].id}><circle cx={px} cy={py} r="17" class={known[i] ? '' : 'dim'} /><text x={px} y={py + 5} text-anchor="middle">{l[i].key || '?'}</text><text class="bpm" x={px} y={py - 24} text-anchor="middle">{known[i] || ''}</text><text class="no" x={px} y={H - 6} text-anchor="middle">{i + 1}</text></g>)}</svg>}
-    <ul class="leads">{l.slice(1).map((b, i) => { const r = lead(l[i], b), jump = known[i] && known[i + 1] ? known[i + 1] - known[i] : 0; return <li key={b.id} class={r.kind}><b>{i + 1} to {i + 2}</b><span>{r.text}{Math.abs(jump) > 30 && ` It gets much ${jump > 0 ? 'faster' : 'slower'}.`}</span></li>; })}</ul></section>;
+  const [open, setOpen] = useState(false);
+  const known = l.map(i => +i.bpm || null), nums = known.filter(Boolean), avgBpm = nums.length ? Math.round(nums.reduce((a, c) => a + c, 0) / nums.length) : '—';
+  const keysSummary = l.map(i => i.key || '?').join(' · ');
+  const lo = Math.min(...nums, 60) - 8, hi = Math.max(...nums, 120) + 8, W = innerWidth < 760 ? 360 : 900, H = 140, side = 30, x = i => side + (i * (W - side * 2)) / (l.length - 1), y = b => H - 30 - ((b - lo) / (hi - lo)) * (H - 60);
+  const pts = known.map((b, i) => [x(i), y(b || avgBpm || 90)]), curve = pts.map(([px, py], i) => (i ? `C${(pts[i - 1][0] + px) / 2} ${pts[i - 1][1]} ${(pts[i - 1][0] + px) / 2} ${py} ${px} ${py}` : `M${px} ${py}`)).join('');
+  return (
+    <section class="flow compact-flow-card">
+      <div class="flow-header-strip" onClick={() => setOpen(!open)} role="button" tabIndex="0">
+        <div class="flow-summary-left">
+          <Icon n="activity" />
+          <h2>How it flows</h2>
+          <span class="flow-badge">Avg {avgBpm} BPM</span>
+          <span class="flow-keys">{keysSummary}</span>
+        </div>
+        <button class="plain flow-toggle-btn" aria-label={open ? 'Collapse flow' : 'Expand flow'}>
+          <Icon n={open ? 'up' : 'down'} />
+          <span>{open ? 'Hide details' : 'View flow & transitions'}</span>
+        </button>
+      </div>
+      {open && (
+        <div class="flow-expanded-content">
+          {nums.length > 1 && (
+            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Tempo through the set`}>
+              <path class="fill" d={`M0 ${H}V${pts[0][1]}H${pts[0][0]}${curve.replace(/^M[^C]*/, '')}H${W}V${H}z`} />
+              <path class="path" d={curve} />
+              {pts.map(([px, py], i) => (
+                <g key={l[i].id}>
+                  <circle cx={px} cy={py} r="15" class={known[i] ? '' : 'dim'} />
+                  <text x={px} y={py + 4} text-anchor="middle">{l[i].key || '?'}</text>
+                  <text class="bpm" x={px} y={py - 20} text-anchor="middle">{known[i] || ''}</text>
+                  <text class="no" x={px} y={H - 4} text-anchor="middle">{i + 1}</text>
+                </g>
+              ))}
+            </svg>
+          )}
+          <ul class="leads">
+            {l.slice(1).map((b, i) => {
+              const r = lead(l[i], b), jump = known[i] && known[i + 1] ? known[i + 1] - known[i] : 0;
+              return (
+                <li key={b.id} class={r.kind}>
+                  <b>{i + 1} ({l[i].title}) → {i + 2} ({b.title})</b>
+                  <span>{r.text}{Math.abs(jump) > 30 && ` It gets much ${jump > 0 ? 'faster' : 'slower'}.`}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
 }
 
 /* ---------- arranging the parts of a song for one service ---------- */
